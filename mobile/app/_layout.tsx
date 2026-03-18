@@ -55,7 +55,6 @@ function RootLayoutNav() {
       <Stack.Screen name="screens/booklet" options={{ title: 'Booklet' }} />
       <Stack.Screen name="screens/four-up-booklet" options={{ title: '4-Up Booklet' }} />
       <Stack.Screen name="screens/auto-process" options={{ title: 'Auto Process' }} />
-      <Stack.Screen name="screens/ocr" options={{ title: 'OCR — ছবি থেকে টেক্সট' }} />
       <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
     </Stack>
   );
