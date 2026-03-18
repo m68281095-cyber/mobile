@@ -18,7 +18,8 @@ export default function PdfReaderScreen() {
   const insets = useSafeAreaInsets();
   const [pdfUri, setPdfUri] = useState<string | null>(null);
   const [currentPage, setCurrentPage] = useState(1);
-  const [totalPages, setTotalPages] = useState(1);
+  const [totalPages, setTotalPages] = useState<number | null>(null);
+  const [sliderValue, setSliderValue] = useState(1);
   const pdfRef = useRef<Pdf>(null);
 
   const pickPdf = async () => {
@@ -28,6 +29,9 @@ export default function PdfReaderScreen() {
         copyToCacheDirectory: true,
       });
       if (!result.canceled && result.assets && result.assets.length > 0) {
+        setCurrentPage(1);
+        setTotalPages(null);
+        setSliderValue(1);
         setPdfUri(result.assets[0].uri);
       }
     } catch (err) {
@@ -62,10 +66,12 @@ export default function PdfReaderScreen() {
             onLoadComplete={(numberOfPages: number) => {
                 setTotalPages(numberOfPages);
                 setCurrentPage(1);
+                setSliderValue(1);
                 console.log(`Loaded PDF with ${numberOfPages} pages`);
             }}
             onPageChanged={(page: number, numberOfPages: number) => {
                 setCurrentPage(page);
+                setSliderValue(page);
                 console.log(`Current page: ${page}`);
             }}
             onError={(error: any) => {
@@ -87,22 +93,34 @@ export default function PdfReaderScreen() {
             <Text style={{ fontSize: 20 }}>❌</Text>
           </TouchableOpacity>
           {/* Page Indicator & Slider */}
-          <View style={[styles.pdfBottomBar, { paddingBottom: insets.bottom + 10 }]}>
-            <Text style={styles.pageText}>{currentPage} / {totalPages}</Text>
-            <Slider
-              style={styles.slider}
-              minimumValue={1}
-              maximumValue={totalPages || 1}
-              step={1}
-              value={currentPage}
-              onValueChange={(val: number) => {
-                pdfRef.current?.setPage(val);
-              }}
-              minimumTrackTintColor="#2563EB"
-              maximumTrackTintColor="#ccc"
-              thumbTintColor="#1D4ED8"
-            />
-          </View>
+          {totalPages === null ? (
+            <View style={[styles.pdfBottomBar, { paddingBottom: insets.bottom + 10 }]}>
+              <Text style={styles.pageText}>লোড হচ্ছে...</Text>
+            </View>
+          ) : (
+            <View style={[styles.pdfBottomBar, { paddingBottom: insets.bottom + 10 }]}>
+              <Text style={styles.pageText}>{currentPage} / {totalPages}</Text>
+              {totalPages > 1 && (
+                <Slider
+                  style={styles.slider}
+                  minimumValue={1}
+                  maximumValue={totalPages}
+                  step={1}
+                  value={sliderValue}
+                  onValueChange={(val: number) => {
+                    setSliderValue(Math.min(Math.max(Math.round(val), 1), totalPages));
+                  }}
+                  onSlidingComplete={(val: number) => {
+                    const page = Math.min(Math.max(Math.round(val), 1), totalPages);
+                    pdfRef.current?.setPage(page);
+                  }}
+                  minimumTrackTintColor="#2563EB"
+                  maximumTrackTintColor="#ccc"
+                  thumbTintColor="#1D4ED8"
+                />
+              )}
+            </View>
+          )}
         </View>
       ) : (
         <View style={styles.emptyContainer}>
