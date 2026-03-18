@@ -44,7 +44,7 @@ const SCOPE_OPTIONS: { id: Scope; label: string; desc: string }[] = [
 
 const REFINE_OPTIONS: { id: RefineLevel; label: string; desc: string }[] = [
   { id: 0, label: 'দ্রুত',        desc: '১ধাপ (কম API খরচ)' },
-  { id: 1, label: 'স্ট্যান্ডার্ড', desc: '২ধাপ (উচ্চ নির্ভুলতা)' },
+  { id: 2, label: 'স্ট্যান্ডার্ড', desc: '৩ধাপ (সর্বোচ্চ নির্ভুলতা)' },
 ];
 
 export default function OcrScreen() {
