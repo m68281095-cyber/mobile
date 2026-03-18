@@ -22,7 +22,6 @@ jobs:
           version: 10
 
       - name: Install dependencies
-        working-directory: mobile
         run: pnpm install --no-frozen-lockfile
 
       - name: Setup Expo EAS
@@ -32,5 +31,4 @@ jobs:
           token: ${{ secrets.EXPO_TOKEN }}
 
       - name: Build Android APK
-        working-directory: mobile
-        run: eas build --platform android --profile preview --non-interactive --no-wait
+        run: cd mobile && eas build --platform android --profile preview --non-interactive --no-wait
