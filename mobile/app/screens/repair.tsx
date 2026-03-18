@@ -5,7 +5,7 @@ import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
 import { PDFDocument } from 'pdf-lib';
-import { ProgressView, ErrorView, SectionCard, S, saveToCache } from '@/components/ToolShell';
+import { ProgressView, ErrorView, SectionCard, S, saveToCache, usePreloadedFile } from '@/components/ToolShell';
 import { useContinue } from '@/context/ContinueContext';
 
 const COLOR = '#16A34A';
@@ -23,6 +23,8 @@ export default function RepairScreen() {
   const [results, setResults] = useState<{ name: string; success: boolean; message?: string }[]>([]);
   const [firstRepairedName, setFirstRepairedName] = useState<string | null>(null);
   const [firstRepairedPath, setFirstRepairedPath] = useState<string | null>(null);
+
+  usePreloadedFile((uri, name) => { setFiles([{ name, uri }]); });
 
   const pickFiles = async () => {
     const r = await DocumentPicker.getDocumentAsync({ type: 'application/pdf', multiple: true, copyToCacheDirectory: true });

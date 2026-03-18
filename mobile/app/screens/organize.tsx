@@ -6,7 +6,7 @@ import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system/legacy';
 import { PDFDocument, EncryptedPDFError } from 'pdf-lib';
 import {
-  ProgressView, ResultView, ErrorView, FilePicker, SectionCard, saveAndShare, saveToCache, useToolStyles,
+  ProgressView, ResultView, ErrorView, FilePicker, SectionCard, saveAndShare, saveToCache, useToolStyles, usePreloadedFile,
 } from '@/components/ToolShell';
 import { useTheme } from '@/context/ThemeContext';
 import PdfThumbnail from '@/components/PdfThumbnail';
@@ -65,6 +65,8 @@ export default function OrganizeScreen() {
       }
     }
   };
+
+  usePreloadedFile(loadFile);
 
   const pickFile = async () => {
     const r = await DocumentPicker.getDocumentAsync({ type: 'application/pdf', copyToCacheDirectory: true });

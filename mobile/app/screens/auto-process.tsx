@@ -6,7 +6,7 @@ import * as FileSystem from 'expo-file-system/legacy';
 import { documentDirectory, EncodingType } from 'expo-file-system/legacy';
 import * as PDFLib from 'pdf-lib';
 import {
-  ProgressView, ResultView, ErrorView, FilePicker, SectionCard, saveAndShare, saveToCache, useToolStyles, S, fromUint8Array,
+  ProgressView, ResultView, ErrorView, FilePicker, SectionCard, saveAndShare, saveToCache, useToolStyles, S, fromUint8Array, usePreloadedFile,
 } from '@/components/ToolShell';
 import { useTheme } from '@/context/ThemeContext';
 import { useContinue } from '@/context/ContinueContext';
@@ -164,6 +164,8 @@ export default function AutoProcessScreen() {
       }
     ]);
   };
+
+  usePreloadedFile((uri, name) => { setFile({ name, uri }); setPhase('idle'); });
 
   const pickFile = async () => {
     const r = await DocumentPicker.getDocumentAsync({ type: 'application/pdf', copyToCacheDirectory: true });

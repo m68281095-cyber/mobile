@@ -6,7 +6,7 @@ import * as FileSystem from 'expo-file-system/legacy';
 import { documentDirectory, EncodingType } from 'expo-file-system/legacy';
 import * as PDFLib from 'pdf-lib';
 import {
-  ProgressView, ResultView, ErrorView, FilePicker, SectionCard, saveAndShare, saveToCache,
+  ProgressView, ResultView, ErrorView, FilePicker, SectionCard, saveAndShare, saveToCache, usePreloadedFile,
 } from '@/components/ToolShell';
 import { useTheme } from '@/context/ThemeContext';
 import PasswordModal from '@/components/PasswordModal';
@@ -80,6 +80,8 @@ export default function BookletScreen() {
     setFile({ name, uri, pageCount });
     setPhase('idle');
   };
+
+  usePreloadedFile(loadFile);
 
   const pickFile = async () => {
     const r = await DocumentPicker.getDocumentAsync({ type: 'application/pdf', copyToCacheDirectory: true });

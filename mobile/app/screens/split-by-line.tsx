@@ -5,7 +5,7 @@ import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system/legacy';
 import { PDFDocument, EncryptedPDFError } from 'pdf-lib';
 import {
-  ProgressView, ResultView, ErrorView, FilePicker, SectionCard, ChipButton, saveAndShare, saveToCache, S,
+  ProgressView, ResultView, ErrorView, FilePicker, SectionCard, ChipButton, saveAndShare, saveToCache, S, usePreloadedFile,
 } from '@/components/ToolShell';
 import PasswordModal from '@/components/PasswordModal';
 import { usePassword } from '@/context/PasswordContext';
@@ -77,6 +77,8 @@ export default function SplitByLineScreen() {
       }
     }
   };
+
+  usePreloadedFile(loadFile);
 
   const pickFile = async () => {
     const r = await DocumentPicker.getDocumentAsync({ type: 'application/pdf', copyToCacheDirectory: true });

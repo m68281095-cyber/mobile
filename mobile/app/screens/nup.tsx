@@ -7,7 +7,7 @@ import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system/legacy';
 import { PDFDocument, EncryptedPDFError } from 'pdf-lib';
 import {
-  ProgressView, ResultView, ErrorView, FilePicker, SectionCard, saveAndShare, saveToCache,
+  ProgressView, ResultView, ErrorView, FilePicker, SectionCard, saveAndShare, saveToCache, usePreloadedFile,
 } from '@/components/ToolShell';
 import { useTheme } from '@/context/ThemeContext';
 import PasswordModal from '@/components/PasswordModal';
@@ -181,6 +181,8 @@ export default function NUpScreen() {
       }
     }
   };
+
+  usePreloadedFile(loadFile);
 
   const pickFile = async () => {
     const r = await DocumentPicker.getDocumentAsync({ type: 'application/pdf', copyToCacheDirectory: true });

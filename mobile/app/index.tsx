@@ -1,12 +1,17 @@
 import React, { useState, useRef } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, StatusBar } from 'react-native';
+import { View, Text, TouchableOpacity, StyleSheet, StatusBar, Platform } from 'react-native';
 import { router } from 'expo-router';
 import * as DocumentPicker from 'expo-document-picker';
 import * as ImagePicker from 'expo-image-picker';
-import Pdf from 'react-native-pdf';
 import Slider from '@react-native-community/slider';
+
+let Pdf: any = null;
+if (Platform.OS !== 'web') {
+  Pdf = require('react-native-pdf').default;
+}
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '@/context/ThemeContext';
+import { useContinue } from '@/context/ContinueContext';
 
 export default function PdfReaderScreen() {
   const { colors } = useTheme();
