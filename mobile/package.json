@@ -59,7 +59,7 @@
     "expo-asset": "~10.0.10",
     "expo-document-picker": "~13.0.3",
     "expo-file-system": "~18.0.10",
-    "expo-sharing": "~13.0.5",
+    "expo-sharing": "~13.1.5",
     "jszip": "^3.10.1",
     "pdf-lib": "^1.17.1",
     "react-native-blob-util": "^0.19.9",
