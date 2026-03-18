@@ -32,6 +32,14 @@ const CATEGORIES = [
     ],
   },
   {
+    id: 'ocr',
+    title: 'OCR ও টেক্সট',
+    icon: '🔍',
+    tools: [
+      { id: 'ocr', label: 'OCR', icon: '🔤', color: '#7C3AED', desc: 'ছবি থেকে টেক্সট বের করুন' },
+    ],
+  },
+  {
     id: 'effects',
     title: 'বিশেষ ইফেক্ট',
     icon: '✨',
@@ -86,7 +94,7 @@ export default function ToolsScreen() {
           </TouchableOpacity>
           <View style={{ flex: 1, marginLeft: 12 }}>
             <Text style={styles.heroTitle}>Tool Box</Text>
-            <Text style={styles.heroSub}>১৮টি অফলাইন PDF টুল</Text>
+            <Text style={styles.heroSub}>১৯টি অফলাইন PDF ও OCR টুল</Text>
           </View>
           <TouchableOpacity style={styles.settingsBtn} onPress={() => setShowSettings(true)} activeOpacity={0.8}>
             <Text style={{ fontSize: 18 }}>⚙️</Text>
