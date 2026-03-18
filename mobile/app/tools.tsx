@@ -42,6 +42,14 @@ const CATEGORIES = [
     ],
   },
   {
+    id: 'ocr',
+    title: 'টেক্সট ও OCR',
+    icon: '🔍',
+    tools: [
+      { id: 'ocr', label: 'OCR', icon: '🔍', color: '#7C3AED', desc: 'পেজ বা PDF থেকে টেক্সট বের করুন' },
+    ],
+  },
+  {
     id: 'advanced',
     title: 'উন্নত লেআউট',
     icon: '📐',
