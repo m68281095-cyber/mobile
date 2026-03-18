@@ -1,0 +1,57 @@
+
+Navigation Bar — পেজ নম্বর লজিকের সমস্যা ও সমাধান
+
+সমস্যা ১ — প্রাথমিক অবস্থায় ভুল তথ্য দেখানো
+কী হচ্ছে:
+currentPage = 1  (useState এর প্রাথমিক মান)
+totalPages  = 1  (useState এর প্রাথমিক মান)
+PDF লোড হওয়ার আগেই স্ক্রিনে "১ / ১" দেখায়। কিন্তু এই সময়ে PDF আসলে কতটি পেজের সেটা জানা নেই। ব্যবহারকারী মনে করতে পারেন PDF-টিতে মাত্র একটি পেজ আছে।
+সমাধান:totalPages-এর প্রাথমিক মান 1-এর বদলে 0 বা null রাখা। লোড সম্পন্ন না হওয়া পর্যন্ত পেজ নম্বরের জায়গায় "লোড হচ্ছে..." দেখানো। onLoadComplete callback-এ প্রথমবার totalPages সেট করা।
+
+সমস্যা ২ — নতুন PDF খুললে পুরনো পেজ তথ্য থেকে যায়
+কী হচ্ছে:ধরুন ব্যবহারকারী ২০ পেজের একটি PDF পড়ছেন। এরপর ফাইল পিকার থেকে ৫ পেজের নতুন একটি PDF বাছাই করলেন। নতুন PDF লোড হওয়ার সময়কালে নিচে এখনও পুরনো PDF-এর তথ্য দেখায় — "১২ / ২০" বা যেকোনো পুরনো মান।
+সমাধান:pickPdf function-এ নতুন pdfUri সেট করার সাথে সাথে currentPage এবং totalPages রিসেট করা দরকার। অর্থাৎ নতুন ফাইল বাছাই করার মুহূর্তেই state পরিষ্কার করতে হবে, onLoadComplete আসার জন্য অপেক্ষা না করে।
+
+সমস্যা ৩ — Slider-এর onValueChange ঘন ঘন setPage ডাকছে
+কী হচ্ছে:বর্তমানে Slider-এ onValueChange ব্যবহার করা হয়েছে। এই callback প্রতিটি ছোট সরানোতেই ডাকা হয় — মানে ব্যবহারকারী ধীরে ধীরে স্লাইডার টেনে পেজ ৫ থেকে পেজ ১৫-তে গেলে মাঝের প্রতিটি পেজে pdfRef.current.setPage() ডাকা হয়। এতে:
+PDF component বারবার page jump করার চেষ্টা করে
+UI stuttering বা jerky হয়ে পড়ে
+একসাথে অনেক render trigger হয়
+সমাধান:onValueChange-এর বদলে onSlidingComplete ব্যবহার করা। এটি শুধুমাত্র ব্যবহারকারী আঙুল তুলে দেওয়ার পর একবার ডাকা হয়। ফলে setPage একবারই কল হবে, সঠিক গন্তব্য পেজের জন্য।
+
+সমস্যা ৪ — Slider Value এবং PDF পেজের মধ্যে sync সমস্যা
+কী হচ্ছে:Slider-এর value={currentPage} — এটি একটি controlled component। কিন্তু যখন ব্যবহারকারী Slider টানছেন, currentPage state তখনও আপডেট হয়নি (কারণ onPageChanged এখনও আসেনি)। এই কারণে:
+ব্যবহারকারী slider পেজ ১০-এ টানলেন
+→ onValueChange → setPage(10) ডাকা হলো
+→ PDF engine পেজ ১০-এ যাওয়ার চেষ্টা করছে
+→ কিন্তু currentPage এখনও ৩ (আগের মান)
+→ slider value={3} — slider আবার পেছনে লাফ দেয়!
+→ এটি "rubber band effect" তৈরি করে
+সমাধান:একটি আলাদা sliderValue state রাখা যা শুধু slider-এর জন্য। ব্যবহারকারী টানার সময় sliderValue আপডেট হবে (screen এ দেখাবে "পেজ ১০-এ যাচ্ছেন")। onSlidingComplete-এ setPage ডাকা হবে। onPageChanged callback-এ আসল currentPage আপডেট হলে sliderValue-ও সেই মানে সিঙ্ক করা হবে।
+
+সমস্যা ৫ — Floating Point মান আসতে পারে
+কী হচ্ছে:React Native Slider-এ step={1} দিলেও কিছু Android ডিভাইসে onValueChange-এ 4.999999 বা 5.000001 ধরনের floating point মান আসতে পারে। এই মান সরাসরি setPage(4.999999) করলে react-native-pdf হয়তো সেই পেজে যেতে পারবে না বা ভুল পেজে যাবে।
+সমাধান:setPage ডাকার আগে Math.round(val) করা। এবং Math.min(Math.max(Math.round(val), 1), totalPages) দিয়ে মানটিকে valid range-এর মধ্যে রাখা।
+
+সমস্যা ৬ — এক পেজের PDF-এ Slider অর্থহীন
+কী হচ্ছে:যদি PDF-এ মাত্র একটি পেজ থাকে তাহলে minimumValue={1} এবং maximumValue={1} — Slider একটি বিন্দুতে আটকে থাকে, কোনো কাজের না। পেজ নম্বর দেখায় "১ / ১"।
+সমাধান:totalPages === 1 হলে Slider সম্পূর্ণ লুকিয়ে রাখা এবং শুধু "১ / ১ পেজ" টেক্সট দেখানো।
+
+সমস্যা ৭ — maximumValue={totalPages || 1} এর fallback যথেষ্ট না
+কী হচ্ছে:totalPages || 1 — এই fallback তখনই কাজ করে যখন totalPages শূন্য বা falsy। কিন্তু বর্তমানে totalPages এর প্রাথমিক মান 1 (শূন্য না), তাই fallback কখনও সক্রিয় হয় না। লোড হওয়ার আগে Slider-এর maximumValue 1 থাকে — অর্থহীন Slider দেখা যায়।
+সমাধান:PDF লোড সম্পন্ন না হওয়া পর্যন্ত (totalPages === 0 বা null হলে) পুরো bottom navigation bar লুকিয়ে রাখা এবং loading indicator দেখানো।
+
+সমাধানের সংক্ষিপ্ত রূপরেখা
+State পরিকল্পনা:
+─────────────────────────────────────────────────
+currentPage   : number     → PDF-এ এখন কোন পেজে আছি
+totalPages    : number|null → null মানে এখনও লোড হয়নি
+sliderValue   : number     → Slider টানার সময় দেখানো মান (local)
+isLoading     : boolean    → PDF লোড হচ্ছে কিনা
+Event পরিকল্পনা:
+─────────────────────────────────────────────────
+pickPdf()          → currentPage=1, totalPages=null, isLoading=true
+onLoadComplete()   → totalPages=N, isLoading=false, sliderValue=1
+onPageChanged()    → currentPage=P, sliderValue=P
+slider onValueChange  → শুধু sliderValue আপডেট (setPage ডাকবে না)
+slider onSlidingComplete → Math.round() করে setPage() ডাকবে
