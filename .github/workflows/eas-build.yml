@@ -2,6 +2,15 @@ name: EAS Build - Android APK
 
 on:
   workflow_dispatch:
+    inputs:
+      profile:
+        description: 'Build profile (preview = APK, production = APK)'
+        required: true
+        default: 'preview'
+        type: choice
+        options:
+          - preview
+          - production
 
 jobs:
   build:
@@ -30,5 +39,5 @@ jobs:
           eas-version: latest
           token: ${{ secrets.EXPO_TOKEN }}
 
-      - name: Build Android APK
-        run: cd mobile && eas build --platform android --profile preview --non-interactive --no-wait
+      - name: Build Android APK via EAS
+        run: cd mobile && eas build --platform android --profile ${{ github.event.inputs.profile }} --non-interactive
