@@ -140,6 +140,19 @@ Your Task:
 Current JSON for review:
 `;
 
+const UNIFIED_REFINEMENT_PROMPT = `You are a Senior Editor AI. Perform a comprehensive accuracy review combining first and final checks.
+
+Your Tasks:
+1. COMPLETENESS: Verify 100% completeness — no word, sentence, paragraph or page skipped or summarized.
+2. ARABIC TEXT: Ensure brackets, punctuation, and ayah numbers are in perfect order exactly as in the image. Do not add extra words.
+3. BENGALI SPELLING: Verify every conjunct and specific term (e.g. সাওম, হজ্ব, নিয়্যত) matches the image exactly.
+4. MATH: Ensure ALL equations are in clean Unicode format (use '×' not '*', superscript for powers: x², symbols: α β π ∑ ∫ √ ≠ ≤ ≥).
+5. LAYOUT: Confirm table structures (side-by-side text) are preserved as 'table' blocks.
+6. HEADERS: Ensure headers are concise and clean with no unnecessary repetition.
+
+Current JSON for review:
+`;
+
 const MAX_RETRIES = 3;
 const INITIAL_BACKOFF_MS = 2000;
 const GEMINI_MODEL = 'gemini-2.0-flash';
@@ -227,7 +240,7 @@ export async function callGeminiOcr(
   onProgress: (step: number, totalSteps: number, msg: string) => void,
 ): Promise<DocumentBlock[]> {
   const systemInstruction = buildSystemPrompt(language, includePageBreaks);
-  const totalSteps = 1 + refineLevel;
+  const totalSteps = refineLevel === 2 ? 2 : 1 + refineLevel;
   const totalPages = pageImages.length;
 
   const imageParts = pageImages.map(img => ({
@@ -240,17 +253,17 @@ export async function callGeminiOcr(
 
   onProgress(1, totalSteps, `Gemini AI এ পাঠানো হচ্ছে (${totalPages} পেজ)...`);
 
-  const step1Payload = buildPayload(
-    imageParts,
-    `${pageLabel} এই পৃষ্ঠার সমস্ত বিষয়বস্তু নির্ভুলভাবে এক্সট্রাক্ট করুন।`,
-    systemInstruction,
-  );
+  const step1TextPrompt = refineLevel === 2
+    ? `${pageLabel} এই পৃষ্ঠার সমস্ত বিষয়বস্তু নির্ভুলভাবে এক্সট্রাক্ট করুন। এক্সট্রাক্ট করার সময় নিশ্চিত করুন: আরবি টেক্সটের bracket, যতিচিহ্ন ও আয়াত নম্বরের সঠিক ক্রম; বাংলা বানান ও যুক্তাক্ষর হুবহু সঠিক; সকল গাণিতিক প্রতীক Unicode ফরম্যাটে।`
+    : `${pageLabel} এই পৃষ্ঠার সমস্ত বিষয়বস্তু নির্ভুলভাবে এক্সট্রাক্ট করুন।`;
+
+  const step1Payload = buildPayload(imageParts, step1TextPrompt, systemInstruction);
 
   const step1Data = await runWithRetry(apiKey, step1Payload, msg => onProgress(1, totalSteps, msg));
   let documentJson = parseGeminiResponse(step1Data);
 
-  if (refineLevel >= 1) {
-    onProgress(2, totalSteps, 'রিফাইনমেন্ট চলছে (১ম ধাপ)...');
+  if (refineLevel === 1) {
+    onProgress(2, totalSteps, 'রিফাইনমেন্ট চলছে...');
     const refinePayload = buildPayload(
       imageParts,
       `${REFINEMENT_PROMPT}${JSON.stringify({ document: documentJson })}`,
@@ -260,12 +273,15 @@ export async function callGeminiOcr(
     documentJson = parseGeminiResponse(refineData);
   }
 
-  if (refineLevel >= 2) {
-    onProgress(3, totalSteps, 'চূড়ান্ত রিফাইনমেন্ট চলছে (২য় ধাপ)...');
-    const finalPrompt = `You are a Senior Editor AI. Perform a FINAL accuracy check. Ensure: 100% completeness, correct Arabic text, exact Bengali spellings, proper Unicode math. Current JSON:\n${JSON.stringify({ document: documentJson })}`;
-    const finalPayload = buildPayload(imageParts, finalPrompt, systemInstruction);
-    const finalData = await runWithRetry(apiKey, finalPayload, msg => onProgress(3, totalSteps, msg));
-    documentJson = parseGeminiResponse(finalData);
+  if (refineLevel === 2) {
+    onProgress(2, totalSteps, 'সম্মিলিত চূড়ান্ত রিফাইনমেন্ট চলছে...');
+    const unifiedPayload = buildPayload(
+      imageParts,
+      `${UNIFIED_REFINEMENT_PROMPT}${JSON.stringify({ document: documentJson })}`,
+      systemInstruction,
+    );
+    const unifiedData = await runWithRetry(apiKey, unifiedPayload, msg => onProgress(2, totalSteps, msg));
+    documentJson = parseGeminiResponse(unifiedData);
   }
 
   return documentJson;
