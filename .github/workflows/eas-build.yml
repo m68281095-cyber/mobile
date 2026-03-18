@@ -1,28 +1,12 @@
-name: EAS Build (Android APK)
+name: EAS Build - Android APK
 
 on:
-  push:
-    branches:
-      - main
-    paths:
-      - 'mobile/**'
-      - 'pnpm-workspace.yaml'
   workflow_dispatch:
-    inputs:
-      profile:
-        description: 'Build profile'
-        required: true
-        default: 'preview'
-        type: choice
-        options:
-          - preview
-          - production
 
 jobs:
   build:
-    name: Build Android APK with EAS
+    name: Build Android APK
     runs-on: ubuntu-latest
-
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -36,22 +20,10 @@ jobs:
         uses: pnpm/action-setup@v4
         with:
           version: 10
-          run_install: false
-
-      - name: Get pnpm store directory
-        id: pnpm-cache
-        run: echo "STORE_PATH=$(pnpm store path)" >> $GITHUB_OUTPUT
-
-      - name: Cache pnpm store
-        uses: actions/cache@v4
-        with:
-          path: ${{ steps.pnpm-cache.outputs.STORE_PATH }}
-          key: ${{ runner.os }}-pnpm-store-${{ hashFiles('pnpm-workspace.yaml', 'mobile/package.json') }}
-          restore-keys: |
-            ${{ runner.os }}-pnpm-store-
 
       - name: Install dependencies
-        run: pnpm install --filter @workspace/mobile --no-frozen-lockfile
+        working-directory: mobile
+        run: pnpm install --no-frozen-lockfile
 
       - name: Setup Expo EAS
         uses: expo/expo-github-action@v8
@@ -59,12 +31,6 @@ jobs:
           eas-version: latest
           token: ${{ secrets.EXPO_TOKEN }}
 
-      - name: Build Android APK on EAS (auto on push)
-        if: github.event_name == 'push'
+      - name: Build Android APK
         working-directory: mobile
         run: eas build --platform android --profile preview --non-interactive --no-wait
-
-      - name: Build Android APK on EAS (manual trigger)
-        if: github.event_name == 'workflow_dispatch'
-        working-directory: mobile
-        run: eas build --platform android --profile ${{ github.event.inputs.profile }} --non-interactive --no-wait
