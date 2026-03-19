@@ -50,14 +50,14 @@ export function buildDocxHtml(
       return new d.Paragraph({
         children: [new d.TextRun({
           text: block.content || '',
-          size: 20,
+          size: 28, // 14pt * 2
           color: '000000',
-          bold: !!block.is_bold,
+          bold: true,
           italics: !!block.is_italic,
           underline: block.is_underline ? {type: d.UnderlineType.SINGLE} : undefined,
         })],
-        spacing: {after: 100, before: 100},
-        alignment: getAlignment(block.alignment || 'center'),
+        spacing: {after: 200, before: 200},
+        alignment: d.AlignmentType.CENTER,
       });
     };
 
@@ -77,13 +77,9 @@ export function buildDocxHtml(
     };
 
     var createSeparator = function(block) {
-      var borderStyle = 'single';
-      if (block.style === 'double') borderStyle = 'double';
-      else if (block.style === 'dotted') borderStyle = 'dotted';
-      else if (block.style === 'dashed') borderStyle = 'dashed';
       return new d.Paragraph({
-        border: {bottom: {color: '000000', space: 1, value: borderStyle, size: 6}},
-        spacing: {before: 50, after: 50},
+        border: {bottom: {color: '000000', space: 1, value: 'single', size: 6}},
+        spacing: {before: 100, after: 100},
         children: [],
       });
     };
@@ -101,8 +97,8 @@ export function buildDocxHtml(
           ];
           opts.indent = {left: d.convertInchesToTwip(0.25)};
         } else {
-          opts.children = [new d.TextRun({text: item, color: '000000'})];
-          opts.indent = {left: d.convertInchesToTwip(0.5), hanging: d.convertInchesToTwip(0.25)};
+          opts.children = [new d.TextRun({text: item.replace(listMarkerRegex, '').trim(), color: '000000'})];
+          opts.bullet = { level: 0 };
         }
         return new d.Paragraph(opts);
       });
@@ -110,14 +106,17 @@ export function buildDocxHtml(
 
     var createTable = function(block) {
       if (!block.data || block.data.length === 0) return null;
-      var rows = block.data.map(function(rowData) {
+      var rows = block.data.map(function(rowData, rowIndex) {
+        var isHeader = rowIndex === 0;
         var cells = rowData.map(function(cellData) {
           return new d.TableCell({
             children: [new d.Paragraph({
-              children: [new d.TextRun({text: cellData, color: '000000'})],
+              children: [new d.TextRun({text: cellData, color: isHeader ? 'FFFFFF' : '000000', bold: isHeader})],
               alignment: d.AlignmentType.LEFT,
             })],
+            shading: isHeader ? { fill: '1A2744' } : undefined,
             verticalAlign: d.VerticalAlign.CENTER,
+            margins: { top: 100, bottom: 100, left: 100, right: 100 },
           });
         });
         return new d.TableRow({children: cells});

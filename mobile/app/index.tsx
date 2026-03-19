@@ -1,9 +1,9 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import {
   View, Text, TouchableOpacity, StyleSheet, StatusBar, Platform,
   ActivityIndicator, Modal, TextInput, KeyboardAvoidingView,
 } from 'react-native';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import * as DocumentPicker from 'expo-document-picker';
 import * as ImagePicker from 'expo-image-picker';
 import Slider from '@react-native-community/slider';
@@ -18,6 +18,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '@/context/ThemeContext';
 import { useContinue } from '@/context/ContinueContext';
 import { usePdfjsPageCount } from '@/context/PdfjsPageCounterContext';
+import { addHistory } from '@/utils/history';
 
 type ViewMode = 'vertical' | 'horizontal';
 
@@ -32,6 +33,7 @@ export default function PdfReaderScreen() {
   const insets = useSafeAreaInsets();
   const { setContinueFile } = useContinue();
   const countPages = usePdfjsPageCount();
+  const params = useLocalSearchParams<{ uri?: string; name?: string }>();
 
   const [pdfUri, setPdfUri] = useState<string | null>(null);
   const [pdfFileName, setPdfFileName] = useState<string>('');
@@ -49,6 +51,22 @@ export default function PdfReaderScreen() {
   const pdfRef = useRef<any>(null);
   const bookRightRef = useRef<any>(null);
 
+  useEffect(() => {
+    if (params.uri && params.name && !pdfUri) {
+      setPdfUri(params.uri);
+      setPdfFileName(params.name);
+      setIsLoading(true);
+      setPdfKey(k => k + 1);
+      
+      FileSystem.readAsStringAsync(params.uri, { encoding: FileSystem.EncodingType.Base64 })
+        .then(b64 => countPages(b64))
+        .then(n => {
+          if (n > 0) setTotalPages(n);
+        })
+        .catch(e => console.warn('Accurate page count failed:', e));
+    }
+  }, [params.uri, params.name]);
+
   const pickPdf = async () => {
     try {
       const result = await DocumentPicker.getDocumentAsync({
@@ -64,6 +82,8 @@ export default function PdfReaderScreen() {
         setPdfFileName(result.assets[0].name || 'document.pdf');
         setPdfUri(result.assets[0].uri);
         setPdfKey(k => k + 1);
+
+        addHistory(result.assets[0].uri, result.assets[0].name || 'document.pdf');
 
         FileSystem.readAsStringAsync(result.assets[0].uri, { encoding: FileSystem.EncodingType.Base64 })
           .then(b64 => countPages(b64))
@@ -84,6 +104,7 @@ export default function PdfReaderScreen() {
         quality: 1,
       });
       if (!result.canceled && result.assets && result.assets.length > 0) {
+        addHistory(result.assets[0].uri, result.assets[0].fileName || 'image.jpg');
         router.push({ pathname: '/screens/image-to-pdf', params: { uri: result.assets[0].uri } });
       }
     } catch (err) {
@@ -400,6 +421,20 @@ export default function PdfReaderScreen() {
             >
               <Text style={styles.buttonText}>🧰 PDF টুলস দেখুন</Text>
             </TouchableOpacity>
+            <View style={{ flexDirection: 'row', gap: 16, width: '100%' }}>
+              <TouchableOpacity
+                style={[styles.button, { backgroundColor: '#475569', flex: 1, paddingHorizontal: 10 }]}
+                onPress={() => router.push('/screens/history')}
+              >
+                <Text style={[styles.buttonText, { fontSize: 13 }]}>📂 ফাইল হিস্ট্রি</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.button, { backgroundColor: '#475569', flex: 1, paddingHorizontal: 10 }]}
+                onPress={() => router.push('/screens/settings')}
+              >
+                <Text style={[styles.buttonText, { fontSize: 13 }]}>⚙️ সেটিংস</Text>
+              </TouchableOpacity>
+            </View>
           </View>
         </View>
       )}
@@ -570,4 +605,3 @@ const styles = StyleSheet.create({
   modalBtn: { flex: 1, paddingVertical: 12, borderRadius: 10, alignItems: 'center' },
   modalBtnText: { fontSize: 15, fontWeight: '700' },
 });
-

@@ -58,6 +58,8 @@ function RootLayoutNav() {
       <Stack.Screen name="screens/four-up-booklet" options={{ title: '৪-আপ বুকলেট' }} />
       <Stack.Screen name="screens/auto-process" options={{ title: 'অটো প্রসেস' }} />
       <Stack.Screen name="screens/ocr" options={{ title: 'টেক্সট বের করুন (OCR)' }} />
+      <Stack.Screen name="screens/history" options={{ title: 'সাম্প্রতিক ফাইল' }} />
+      <Stack.Screen name="screens/settings" options={{ title: 'সেটিংস' }} />
     </Stack>
   );
 }

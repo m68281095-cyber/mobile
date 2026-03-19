@@ -22,6 +22,17 @@ export const LANGUAGES: { id: Language; label: string }[] = [
   { id: 'mixed', label: 'মিশ্র' },
 ];
 
+export const GEMINI_MODELS = [
+  { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash', desc: 'ডিফল্ট মডেল — দ্রুত ও নির্ভরযোগ্য' },
+  { id: 'gemini-2.5-flash-lite', label: 'Gemini 2.5 Flash Lite', desc: 'হালকা সংস্করণ — কম কোটা ব্যবহার' },
+  { id: 'gemini-3.0-flash', label: 'Gemini 3 Flash', desc: 'নতুন প্রজন্মের মডেল' },
+  { id: 'gemini-3.1-flash-lite', label: 'Gemini 3.1 Flash Lite', desc: 'সবচেয়ে হালকা — ব্যাটারি ও কোটা সাশ্রয়ী' },
+];
+
+export type OcrInputType = 
+  | { type: 'images'; data: { pageNum: number; base64: string }[] }
+  | { type: 'pdf'; data: string; pageCount: number; startPage?: number; endPage?: number };
+
 const GEMINI_SCHEMA = {
   type: 'OBJECT',
   properties: {
@@ -155,9 +166,9 @@ Current JSON for review:
 
 const MAX_RETRIES = 3;
 const INITIAL_BACKOFF_MS = 2000;
-const GEMINI_MODEL = 'gemini-2.0-flash';
 
 async function runWithRetry(
+  modelId: string,
   apiKey: string,
   payload: object,
   onRetry: (msg: string) => void,
@@ -166,7 +177,7 @@ async function runWithRetry(
   for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
     try {
       const response = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${apiKey}`,
+        `https://generativelanguage.googleapis.com/v1beta/models/${modelId}:generateContent?key=${apiKey}`,
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -206,7 +217,7 @@ function parseGeminiResponse(data: any): DocumentBlock[] {
 }
 
 function buildPayload(
-  imageParts: { inline_data: { mime_type: string; data: string } }[],
+  inlineParts: { inline_data: { mime_type: string; data: string } }[],
   textPrompt: string,
   systemInstruction: string,
 ) {
@@ -214,7 +225,7 @@ function buildPayload(
     system_instruction: { parts: [{ text: systemInstruction }] },
     contents: [{
       parts: [
-        ...imageParts,
+        ...inlineParts,
         { text: textPrompt },
       ],
     }],
@@ -233,7 +244,8 @@ function buildPayload(
 
 export async function callGeminiOcr(
   apiKey: string,
-  pageImages: { pageNum: number; base64: string }[],
+  modelId: string,
+  input: OcrInputType,
   language: Language,
   includePageBreaks: boolean,
   refineLevel: 0 | 1 | 2,
@@ -241,46 +253,59 @@ export async function callGeminiOcr(
 ): Promise<DocumentBlock[]> {
   const systemInstruction = buildSystemPrompt(language, includePageBreaks);
   const totalSteps = refineLevel === 2 ? 2 : 1 + refineLevel;
-  const totalPages = pageImages.length;
+  
+  let inlineParts: any[] = [];
+  let pageLabel = '';
+  let totalPagesForLog = 0;
 
-  const imageParts = pageImages.map(img => ({
-    inline_data: { mime_type: 'image/jpeg' as const, data: img.base64 },
-  }));
+  if (input.type === 'images') {
+    inlineParts = input.data.map(img => ({
+      inline_data: { mime_type: 'image/jpeg', data: img.base64 },
+    }));
+    totalPagesForLog = input.data.length;
+    pageLabel = totalPagesForLog === 1
+      ? `এটি ডকুমেন্টের ${input.data[0].pageNum} নম্বর পৃষ্ঠা।`
+      : `এগুলো ডকুমেন্টের ${input.data[0].pageNum}–${input.data[input.data.length - 1].pageNum} নম্বর পৃষ্ঠা।`;
+  } else {
+    inlineParts = [{
+      inline_data: { mime_type: 'application/pdf', data: input.data },
+    }];
+    totalPagesForLog = input.pageCount;
+    pageLabel = input.startPage && input.endPage
+      ? `এটি ডকুমেন্টের ${input.startPage}–${input.endPage} নম্বর পৃষ্ঠাগুলোর একটি PDF অংশ।`
+      : `এটি ডকুমেন্টের একটি PDF অংশ।`;
+  }
 
-  const pageLabel = totalPages === 1
-    ? `এটি ডকুমেন্টের ${pageImages[0].pageNum} নম্বর পৃষ্ঠা।`
-    : `এগুলো ডকুমেন্টের ${pageImages[0].pageNum}–${pageImages[pageImages.length - 1].pageNum} নম্বর পৃষ্ঠা।`;
-
-  onProgress(1, totalSteps, `Gemini AI এ পাঠানো হচ্ছে (${totalPages} পেজ)...`);
+  onProgress(1, totalSteps, `Gemini AI এ পাঠানো হচ্ছে (${totalPagesForLog} পেজ)...`);
 
   const step1TextPrompt = refineLevel === 2
-    ? `${pageLabel} এই পৃষ্ঠার সমস্ত বিষয়বস্তু নির্ভুলভাবে এক্সট্রাক্ট করুন। এক্সট্রাক্ট করার সময় নিশ্চিত করুন: আরবি টেক্সটের bracket, যতিচিহ্ন ও আয়াত নম্বরের সঠিক ক্রম; বাংলা বানান ও যুক্তাক্ষর হুবহু সঠিক; সকল গাণিতিক প্রতীক Unicode ফরম্যাটে।`
-    : `${pageLabel} এই পৃষ্ঠার সমস্ত বিষয়বস্তু নির্ভুলভাবে এক্সট্রাক্ট করুন।`;
+    ? `${pageLabel} এই অংশের সমস্ত বিষয়বস্তু নির্ভুলভাবে এক্সট্রাক্ট করুন। এক্সট্রাক্ট করার সময় নিশ্চিত করুন: আরবি টেক্সটের bracket, যতিচিহ্ন ও আয়াত নম্বরের সঠিক ক্রম; বাংলা বানান ও যুক্তাক্ষর হুবহু সঠিক; সকল গাণিতিক প্রতীক Unicode ফরম্যাটে।`
+    : `${pageLabel} এই অংশের সমস্ত বিষয়বস্তু নির্ভুলভাবে এক্সট্রাক্ট করুন।`;
 
-  const step1Payload = buildPayload(imageParts, step1TextPrompt, systemInstruction);
+  const step1Payload = buildPayload(inlineParts, step1TextPrompt, systemInstruction);
 
-  const step1Data = await runWithRetry(apiKey, step1Payload, msg => onProgress(1, totalSteps, msg));
+  const step1Data = await runWithRetry(modelId, apiKey, step1Payload, msg => onProgress(1, totalSteps, msg));
   let documentJson = parseGeminiResponse(step1Data);
 
   if (refineLevel === 1) {
     onProgress(2, totalSteps, 'রিফাইনমেন্ট চলছে...');
     const refinePayload = buildPayload(
-      imageParts,
+      inlineParts,
       `${REFINEMENT_PROMPT}${JSON.stringify({ document: documentJson })}`,
       systemInstruction,
     );
-    const refineData = await runWithRetry(apiKey, refinePayload, msg => onProgress(2, totalSteps, msg));
+    const refineData = await runWithRetry(modelId, apiKey, refinePayload, msg => onProgress(2, totalSteps, msg));
     documentJson = parseGeminiResponse(refineData);
   }
 
   if (refineLevel === 2) {
     onProgress(2, totalSteps, 'সম্মিলিত চূড়ান্ত রিফাইনমেন্ট চলছে...');
     const unifiedPayload = buildPayload(
-      imageParts,
+      inlineParts,
       `${UNIFIED_REFINEMENT_PROMPT}${JSON.stringify({ document: documentJson })}`,
       systemInstruction,
     );
-    const unifiedData = await runWithRetry(apiKey, unifiedPayload, msg => onProgress(2, totalSteps, msg));
+    const unifiedData = await runWithRetry(modelId, apiKey, unifiedPayload, msg => onProgress(2, totalSteps, msg));
     documentJson = parseGeminiResponse(unifiedData);
   }
 
@@ -351,3 +376,5 @@ export function blocksToPlainText(blocks: DocumentBlock[]): string {
     }
   }).join('\n\n');
 }
+
+
