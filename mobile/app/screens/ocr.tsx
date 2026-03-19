@@ -1,4 +1,4 @@
-﻿import React, { useEffect, useRef, useState, useCallback } from 'react';
+import React, { useEffect, useRef, useState, useCallback } from 'react';
 import {
   View, Text, TouchableOpacity, ScrollView, StyleSheet,
   Share, ActivityIndicator, TextInput, Switch, Alert, Modal,
@@ -154,7 +154,8 @@ export default function OcrScreen() {
     resetResult();
     setPhase('preparing');
     setProgressPct(5);
-    setStatusText(file.type === 'pdf' ? 'PDF ফাইল আকার যাচাই করা হচ্�    try {
+    setStatusText(file.type === 'pdf' ? 'PDF ফাইল আকার যাচাই করা হচ্ছে...' : 'ছবি প্রস্তুত হচ্ছে...');
+try {
       let initialChunks: OcrChunk[] = [];
 
       if (file.type === 'pdf') {
@@ -167,7 +168,7 @@ export default function OcrScreen() {
         const chunkBytesArray = await splitPdfIntoChunks(pdfBytes, cSize);
         
         let startPage = 1;
-        initialChunks = chunkBytesArray.map((chunkBytes, idx) => {
+        initialChunks = chunkBytesArray.map((chunkBytes: Uint8Array, idx: number) => {
           const chunkPageCount = Math.min(cSize, chunkBytes.length > 0 ? cSize : 0);
           const c: OcrChunk = {
             id: `chunk_${idx}`,
@@ -233,7 +234,7 @@ export default function OcrScreen() {
           language,
           true,
           1, 
-          (step, total, msg) => {
+          (step: number, _total: number, msg: string) => {
             currentChunks[i].progressMsg = `ধাপ ${step}: ${msg}`;
             setChunks([...currentChunks]);
           }

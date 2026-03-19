@@ -1,4 +1,4 @@
-﻿import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import {
   View, Text, TouchableOpacity, StyleSheet, StatusBar, Platform,
   ActivityIndicator, Modal, TextInput, KeyboardAvoidingView,
@@ -20,7 +20,7 @@ import { useContinue } from '@/context/ContinueContext';
 import { usePdfjsPageCount } from '@/context/PdfjsPageCounterContext';
 import { addHistory } from '@/utils/history';
 
-type ViewMode = 'vertical' | 'horizontal';
+type ViewMode = 'vertical' | 'horizontal' | 'book';
 
 const VIEW_MODES: { id: ViewMode; icon: string; label: string }[] = [
   { id: 'vertical',   icon: '↕',  label: 'উল্লম্ব স্ক্রল' },
@@ -56,14 +56,14 @@ export default function PdfReaderScreen() {
       setPdfUri(params.uri);
       setPdfFileName(params.name);
       setIsLoading(true);
-      setPdfKey(k => k + 1);
+      setPdfKey((k: number) => k + 1);
       
       FileSystem.readAsStringAsync(params.uri, { encoding: FileSystem.EncodingType.Base64 })
-        .then(b64 => countPages(b64))
-        .then(n => {
+        .then((b64: string) => countPages(b64))
+        .then((n: number) => {
           if (n > 0) setTotalPages(n);
         })
-        .catch(e => console.warn('Accurate page count failed:', e));
+        .catch((e: any) => console.warn('Accurate page count failed:', e));
     }
   }, [params.uri, params.name]);
 
@@ -81,16 +81,16 @@ export default function PdfReaderScreen() {
         setIsLoading(true);
         setPdfFileName(result.assets[0].name || 'document.pdf');
         setPdfUri(result.assets[0].uri);
-        setPdfKey(k => k + 1);
+        setPdfKey((k: number) => k + 1);
 
         addHistory(result.assets[0].uri, result.assets[0].name || 'document.pdf');
 
         FileSystem.readAsStringAsync(result.assets[0].uri, { encoding: FileSystem.EncodingType.Base64 })
-          .then(b64 => countPages(b64))
-          .then(n => {
+          .then((b64: string) => countPages(b64))
+          .then((n: number) => {
             if (n > 0) setTotalPages(n);
           })
-          .catch(e => console.warn('Accurate page count failed:', e));
+          .catch((e: any) => console.warn('Accurate page count failed:', e));
       }
     } catch (err) {
       console.error(err);
@@ -143,14 +143,14 @@ export default function PdfReaderScreen() {
   const retryPdf = () => {
     setPdfError(false);
     setIsLoading(true);
-    setPdfKey(k => k + 1);
+    setPdfKey((k: number) => k + 1);
   };
 
   const changeViewMode = (mode: ViewMode) => {
     setViewMode(mode);
     setShowMoreMenu(false);
     // re-mount the PDF so horizontal/vertical switch takes effect
-    setPdfKey(k => k + 1);
+    setPdfKey((k: number) => k + 1);
     setIsLoading(true);
     // totalPages রিসেট করা হচ্ছে না — accurate count সংরক্ষণ করা হচ্ছে
   };
@@ -181,7 +181,7 @@ export default function PdfReaderScreen() {
               ref={pdfRef}
               {...pdfProps()}
               onLoadComplete={(n: number) => {
-                setTotalPages(prev => prev || n);
+                setTotalPages((prev: number | null) => prev || n);
                 setCurrentPage(1);
                 setSliderValue(1);
                 setIsLoading(false);
@@ -216,7 +216,7 @@ export default function PdfReaderScreen() {
               </TouchableOpacity>
               <TouchableOpacity
                 style={styles.headerIconBtn}
-                onPress={() => setShowMoreMenu(v => !v)}
+                onPress={() => setShowMoreMenu((v: boolean) => !v)}
               >
                 <Text style={styles.headerIcon}>⋮</Text>
               </TouchableOpacity>

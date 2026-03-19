@@ -21,7 +21,7 @@ export async function splitPdfIntoChunks(pdfBytes: Uint8Array, chunkSize: number
     }
     
     const copiedPages = await newPdf.copyPages(originalPdf, pageIndices);
-    copiedPages.forEach((page) => newPdf.addPage(page));
+    copiedPages.forEach((page: any) => newPdf.addPage(page));
     
     const chunkBytes = await newPdf.save();
     chunks.push(chunkBytes);

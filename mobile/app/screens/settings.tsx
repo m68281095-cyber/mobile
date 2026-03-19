@@ -1,4 +1,4 @@
-﻿import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { View, Text, StyleSheet, ScrollView, TextInput, TouchableOpacity, Switch, Alert, ActivityIndicator, Linking } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '@/context/ThemeContext';
@@ -189,7 +189,7 @@ export default function SettingsScreen() {
         <Text style={{ textAlign: 'center', color: colors.textMuted, marginTop: 20 }}>কোনো Key সংরক্ষণ করা হয়নি।</Text>
       ) : (
         <View style={styles.list}>
-          {keys.map((item) => (
+          {keys.map((item: ApiKey) => (
             <View key={item.id} style={[styles.keyCard, { backgroundColor: colors.card, borderColor: item.isEnabled ? ACCENT : colors.cardBorder }]}>
               
               <View style={styles.keyHeader}>
@@ -252,8 +252,8 @@ const styles = StyleSheet.create({
   },
   cardTitle: { fontSize: 16, fontWeight: '800', marginBottom: 10 },
   
-  linkBtn: { marginTop: 12, backgroundColor: colors.logBox, alignSelf: 'flex-start', paddingVertical: 6, paddingHorizontal: 12, borderRadius: 8, borderWidth: 1, borderColor: colors.accent },
-  linkBtnText: { color: colors.accent, fontWeight: '700', fontSize: 13 },
+  linkBtn: { marginTop: 12, alignSelf: 'flex-start', paddingVertical: 6, paddingHorizontal: 12, borderRadius: 8, borderWidth: 1 },
+  linkBtnText: { fontWeight: '700', fontSize: 13 },
 
   label: { fontSize: 13, fontWeight: '600', marginBottom: 6 },
   input: { borderWidth: 1, borderRadius: 8, padding: 12, fontSize: 15, marginBottom: 14 },
@@ -275,7 +275,7 @@ const styles = StyleSheet.create({
   iconBtn: { padding: 4 },
 
   actionsRow: { flexDirection: 'row', justifyContent: 'flex-end', marginTop: 16 },
-  actionBtn: { paddingVertical: 6, paddingHorizontal: 10, backgroundColor: colors.dangerBg, borderRadius: 6 },
+  actionBtn: { paddingVertical: 6, paddingHorizontal: 10, borderRadius: 6 },
   
   badge: { backgroundColor: '#F1F5F9', paddingHorizontal: 6, paddingVertical: 2, borderRadius: 4 },
   badgeText: { fontSize: 11, fontWeight: '700', color: '#475569' }

@@ -74,7 +74,7 @@ export default function HistoryScreen() {
       ) : (
         <FlatList
           data={history}
-          keyExtractor={(item) => item.uri}
+          keyExtractor={(item: HistoryItem) => item.uri}
           renderItem={renderItem}
           contentContainerStyle={styles.listContent}
         />
