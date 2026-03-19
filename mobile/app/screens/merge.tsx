@@ -1,4 +1,4 @@
-import { router } from 'expo-router';
+﻿import { router } from 'expo-router';
 import React, { useRef, useState } from 'react';
 import { View, Text, TouchableOpacity, ScrollView, Switch, Alert } from 'react-native';
 import { GestureDetector, Gesture } from 'react-native-gesture-handler';
@@ -302,8 +302,8 @@ export default function MergeScreen() {
                       <View style={{ flexDirection: 'row', gap: 8, marginTop: 2 }}>
                         {f.encrypted && (
                           <TouchableOpacity onPress={() => unlockFile(f)}
-                            style={{ backgroundColor: '#FEF2F2', borderRadius: 4, paddingHorizontal: 6, paddingVertical: 2, borderWidth: 1, borderColor: '#FECACA' }}>
-                            <Text style={{ fontSize: 10, color: '#EF4444', fontWeight: '700' }}>🔒 পাসওয়ার্ড দিন</Text>
+                            style={{ backgroundColor: colors.dangerBg, borderRadius: 4, paddingHorizontal: 6, paddingVertical: 2, borderWidth: 1, borderColor: colors.danger + '40' }}>
+                            <Text style={{ fontSize: 10, color: colors.danger, fontWeight: '700' }}>🔒 পাসওয়ার্ড দিন</Text>
                           </TouchableOpacity>
                         )}
                         {f.pageCount !== undefined && !f.encrypted && (
@@ -324,8 +324,8 @@ export default function MergeScreen() {
                         <Text style={{ color: i === files.length - 1 ? '#CBD5E1' : COLOR, fontSize: 14 }}>↓</Text>
                       </TouchableOpacity>
                       <TouchableOpacity onPress={() => setFiles((prev: PdfFile[]) => prev.filter((_: PdfFile, fi: number) => fi !== i))}
-                        style={{ padding: 6, backgroundColor: '#FEF2F2', borderRadius: 6 }}>
-                        <Text style={{ color: '#EF4444', fontSize: 14 }}>✕</Text>
+                        style={{ padding: 6, backgroundColor: colors.dangerBg, borderRadius: 6 }}>
+                        <Text style={{ color: colors.danger, fontSize: 14 }}>✕</Text>
                       </TouchableOpacity>
                     </View>
                   </View>

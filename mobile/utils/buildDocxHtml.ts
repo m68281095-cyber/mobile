@@ -1,4 +1,4 @@
-import type { DocumentBlock } from './geminiOcr';
+﻿import type { DocumentBlock } from './geminiOcr';
 
 export function buildDocxHtml(
   blocks: DocumentBlock[],

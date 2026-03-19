@@ -16,9 +16,10 @@ interface ProgressViewProps {
   label?: string;
   accentColor?: string;
   logs?: string[];
+  onCancel?: () => void;
 }
 
-export function ProgressView({ progress, statusText, label = 'প্রসেস হচ্ছে...', accentColor = '#2563EB', logs }: ProgressViewProps) {
+export function ProgressView({ progress, statusText, label = 'প্রসেস হচ্ছে...', accentColor = '#2563EB', logs, onCancel }: ProgressViewProps) {
   const { colors } = useTheme();
   return (
     <View style={[pStyles.container, { backgroundColor: colors.bg }]}>
@@ -41,6 +42,11 @@ export function ProgressView({ progress, statusText, label = 'প্রসেস
           ))}
         </ScrollView>
       )}
+      {onCancel && (
+        <TouchableOpacity style={[pStyles.cancelBtn, { borderColor: colors.danger, backgroundColor: colors.dangerBg }]} onPress={onCancel}>
+          <Text style={[pStyles.cancelText, { color: colors.danger }]}>বাতিল করুন</Text>
+        </TouchableOpacity>
+      )}
     </View>
   );
 }
@@ -55,6 +61,8 @@ const pStyles = StyleSheet.create({
   logText: { flex: 1, fontSize: 11, fontFamily: 'monospace' },
   logsPanel: { width: '100%', maxHeight: 120, borderWidth: 1, borderRadius: 8, padding: 8, marginTop: 8 },
   logEntry: { fontSize: 10, fontFamily: 'monospace', marginBottom: 2 },
+  cancelBtn: { marginTop: 20, borderWidth: 1, borderRadius: 8, paddingVertical: 10, paddingHorizontal: 20 },
+  cancelText: { fontSize: 13, fontWeight: '700' },
 });
 
 interface ResultViewProps {

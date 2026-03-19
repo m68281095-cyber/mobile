@@ -1,4 +1,4 @@
-import { router } from 'expo-router';
+﻿import { router } from 'expo-router';
 import React, { useRef, useState } from 'react';
 import { View, Text, TouchableOpacity, ScrollView, Alert, Switch } from 'react-native';
 import Slider from '@react-native-community/slider';
@@ -7,7 +7,7 @@ import * as FileSystem from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
 import { PDFDocument, rgb, EncryptedPDFError } from 'pdf-lib';
 import {
-  ProgressView, ResultView, ErrorView, FilePicker, SectionCard, saveFile, S, usePreloadedFile, readFileAsUint8Array, useToolStyles, saveFile,
+  ProgressView, ResultView, ErrorView, FilePicker, SectionCard, saveFile, usePreloadedFile, readFileAsUint8Array, useToolStyles,
 } from '@/components/ToolShell';
 import { useTheme } from '@/context/ThemeContext';
 import PasswordModal from '@/components/PasswordModal';
@@ -249,13 +249,13 @@ export default function CompressScreen() {
 
           {file && (
             <>
-              <View style={{ flexDirection: 'row', backgroundColor: '#F1F5F9', borderRadius: 12, padding: 4, marginBottom: 12 }}>
+              <View style={{ flexDirection: 'row', backgroundColor: colors.chip, borderRadius: 12, padding: 4, marginBottom: 12 }}>
                 {(['preset', 'custom'] as TabType[]).map(t => (
                   <TouchableOpacity
                     key={t}
                     onPress={() => setTab(t)}
                     style={{ flex: 1, paddingVertical: 9, borderRadius: 9, alignItems: 'center',
-                      backgroundColor: tab === t ? '#fff' : 'transparent',
+                      backgroundColor: tab === t ? colors.card : 'transparent',
                       shadowColor: tab === t ? '#000' : 'transparent', shadowOpacity: tab === t ? 0.07 : 0, shadowRadius: 3, elevation: tab === t ? 2 : 0 }}
                     activeOpacity={0.7}
                   >
@@ -275,13 +275,13 @@ export default function CompressScreen() {
                         key={p.key}
                         onPress={() => setPreset(p.key)}
                         style={{ flexDirection: 'row', alignItems: 'center', padding: 12, borderRadius: 10,
-                          borderWidth: 1.5, borderColor: preset === p.key ? p.color : '#E2E8F0',
-                          backgroundColor: preset === p.key ? p.color + '12' : '#F8FAFC' }}
+                          borderWidth: 1.5, borderColor: preset === p.key ? p.color : colors.cardBorder,
+                          backgroundColor: preset === p.key ? p.color + '12' : colors.bg }}
                         activeOpacity={0.7}
                       >
                         <Text style={{ fontSize: 20, marginRight: 12 }}>{p.label.split(' ')[0]}</Text>
                         <View style={{ flex: 1 }}>
-                          <Text style={{ fontSize: 14, fontWeight: '700', color: preset === p.key ? p.color : '#334155' }}>
+                          <Text style={{ fontSize: 14, fontWeight: '700', color: preset === p.key ? p.color : colors.textSub }}>
                             {p.label.split(' ').slice(1).join(' ')}
                           </Text>
                           <Text style={{ fontSize: 12, color: '#94A3B8' }}>{p.sub}</Text>
@@ -316,8 +316,8 @@ export default function CompressScreen() {
                       {[20, 40, 65, 80, 100].map(v => (
                         <TouchableOpacity key={v} onPress={() => setQuality(v)}
                           style={{ flex: 1, paddingVertical: 4, borderRadius: 6, borderWidth: 1,
-                            borderColor: quality === v ? COLOR : '#E2E8F0',
-                            backgroundColor: quality === v ? COLOR + '15' : '#F8FAFC', alignItems: 'center' }}>
+                            borderColor: quality === v ? COLOR : colors.cardBorder,
+                            backgroundColor: quality === v ? COLOR + '15' : colors.bg, alignItems: 'center' }}>
                           <Text style={{ fontSize: 10, fontWeight: '700', color: quality === v ? COLOR : '#94A3B8' }}>{v}</Text>
                         </TouchableOpacity>
                       ))}
@@ -344,8 +344,8 @@ export default function CompressScreen() {
                       {[50, 75, 100, 150, 200].map(v => (
                         <TouchableOpacity key={v} onPress={() => setScale(v)}
                           style={{ flex: 1, paddingVertical: 4, borderRadius: 6, borderWidth: 1,
-                            borderColor: scale === v ? '#7C3AED' : '#E2E8F0',
-                            backgroundColor: scale === v ? '#7C3AED15' : '#F8FAFC', alignItems: 'center' }}>
+                            borderColor: scale === v ? '#7C3AED' : colors.cardBorder,
+                            backgroundColor: scale === v ? '#7C3AED15' : colors.bg, alignItems: 'center' }}>
                           <Text style={{ fontSize: 10, fontWeight: '700', color: scale === v ? '#7C3AED' : '#94A3B8' }}>{v}%</Text>
                         </TouchableOpacity>
                       ))}
@@ -356,26 +356,26 @@ export default function CompressScreen() {
 
               <SectionCard>
                 <Text style={ts.label}>অতিরিক্ত অপশন</Text>
-                <View style={{ flexDirection: 'row', alignItems: 'center', paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: '#F1F5F9' }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: colors.chip }}>
                   <View style={{ flex: 1, marginRight: 12 }}>
                     <Text style={{ fontSize: 14, fontWeight: '700', color: colors.text }}>🩶 Grayscale মোড</Text>
                     <Text style={{ fontSize: 12, color: colors.textMuted, marginTop: 2 }}>ধূসর আবরণ যোগ করে রঙ কমায় (সত্যিকারের grayscale নয়)</Text>
                   </View>
                   <Switch value={grayscale} onValueChange={setGrayscale}
-                    trackColor={{ false: '#E2E8F0', true: '#9CA3AF' }} thumbColor="#fff" />
+                    trackColor={{ false: colors.cardBorder, true: '#9CA3AF' }} thumbColor="#fff" />
                 </View>
                 <View style={{ flexDirection: 'row', alignItems: 'center', paddingVertical: 10 }}>
                   <View style={{ flex: 1, marginRight: 12 }}>
-                    <Text style={{ fontSize: 14, fontWeight: '700', color: removeMetadata ? COLOR : '#334155' }}>🗑️ Metadata সরান</Text>
+                    <Text style={{ fontSize: 14, fontWeight: '700', color: removeMetadata ? COLOR : colors.textSub }}>🗑️ Metadata সরান</Text>
                     <Text style={{ fontSize: 12, color: colors.textMuted, marginTop: 2 }}>Author, title, timestamp সরিয়ে সাইজ কমায়</Text>
                   </View>
                   <Switch value={removeMetadata} onValueChange={setRemoveMetadata}
-                    trackColor={{ false: '#E2E8F0', true: COLOR }} thumbColor="#fff" />
+                    trackColor={{ false: colors.cardBorder, true: COLOR }} thumbColor="#fff" />
                 </View>
               </SectionCard>
 
-              <View style={{ backgroundColor: '#FEF3C7', borderRadius: 10, padding: 12, marginBottom: 12, borderLeftWidth: 3, borderLeftColor: COLOR }}>
-                <Text style={{ color: '#92400E', fontSize: 12 }}>
+              <View style={{ backgroundColor: colors.accent + '22', borderRadius: 10, padding: 12, marginBottom: 12, borderLeftWidth: 3, borderLeftColor: COLOR }}>
+                <Text style={{ color: colors.accent, fontSize: 12 }}>
                   💡 PDF compression মূলত ডেটা স্ট্রাকচার অপটিমাইজ করে। ছবি-ভারী PDF-এ সাইজ কমানো সীমিত হতে পারে।
                 </Text>
               </View>

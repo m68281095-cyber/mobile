@@ -1,4 +1,4 @@
-import {
+﻿import {
   Inter_400Regular,
   Inter_500Medium,
   Inter_600SemiBold,
@@ -212,13 +212,9 @@ export default function RootLayout() {
       <ErrorBoundary>
         <QueryClientProvider client={queryClient}>
           <GestureHandlerRootView style={{ flex: 1 }}>
-            {/* @ts-ignore */}
             <ThemeProvider>
-              {/* @ts-ignore */}
               <PasswordProvider>
-                {/* @ts-ignore */}
                 <ContinueProvider>
-                  {/* @ts-ignore */}
                   <PdfjsPageCounterProvider>
                     <RootLayoutNav />
                   </PdfjsPageCounterProvider>

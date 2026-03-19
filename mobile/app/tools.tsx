@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+﻿import React, { useState } from 'react';
 import {
   View, Text, TouchableOpacity, ScrollView, StyleSheet,
   Modal, StatusBar, Platform, useWindowDimensions,
@@ -106,7 +106,7 @@ export default function ToolsScreen() {
           </TouchableOpacity>
           <View style={{ flex: 1, marginLeft: 12 }}>
             <Text style={styles.heroTitle}>Tool Box</Text>
-            <Text style={styles.heroSub}>২০টি অফলাইন PDF টুল</Text>
+            <Text style={styles.heroSub}>২০টি PDF টুল</Text>
           </View>
           <TouchableOpacity 
             style={styles.settingsBtn} 

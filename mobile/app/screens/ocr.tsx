@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState, useCallback } from 'react';
+﻿import React, { useEffect, useRef, useState, useCallback } from 'react';
 import {
   View, Text, TouchableOpacity, ScrollView, StyleSheet,
   Share, ActivityIndicator, TextInput, Switch, Alert, Modal,
@@ -22,7 +22,7 @@ import { buildDocxHtml } from '@/utils/buildDocxHtml';
 import { buildPdfHtml } from '@/utils/buildPdfHtml';
 import { getApiKeys, incrementCallCount, ApiKey } from '@/utils/apiKeys';
 import { splitPdfIntoChunks } from '@/utils/pdfUtils';
-import { readFileAsUint8Array, saveFile } from '@/components/ToolShell';
+import { readFileAsUint8Array, saveFile, fromUint8Array } from '@/components/ToolShell';
 
 const ACCENT = '#7C3AED';
 
@@ -138,20 +138,27 @@ export default function OcrScreen() {
     setEditingChunkId(null);
   };
 
+  const cancelProcessing = useRef(false);
+  const handleCancel = () => {
+    cancelProcessing.current = true;
+    setPhase('idle');
+    setChunks([]);
+    setStatusText('বাতিল করা হয়েছে');
+  };
+
   const startOcrSession = async () => {
+    cancelProcessing.current = false;
     setShowConfirm(false);
     if (!file || !activeKey) return;
     
     resetResult();
     setPhase('preparing');
     setProgressPct(5);
-    setStatusText(file.type === 'pdf' ? 'PDF ফাইল আকার যাচাই করা হচ্ছে...' : 'ছবি প্রস্তুত করা হচ্ছে...');
-
-    try {
+    setStatusText(file.type === 'pdf' ? 'PDF ফাইল আকার যাচাই করা হচ্�    try {
       let initialChunks: OcrChunk[] = [];
 
       if (file.type === 'pdf') {
-        setStatusText('PDF ফাইল পড়া হচ্ছে...');
+        setStatusText('PDF ফাইল পড়া হচ্ছে...');
         const pdfBytes = await readFileAsUint8Array(file.uri);
         setProgressPct(15);
         
@@ -160,24 +167,21 @@ export default function OcrScreen() {
         const chunkBytesArray = await splitPdfIntoChunks(pdfBytes, cSize);
         
         let startPage = 1;
-        initialChunks = await Promise.all(chunkBytesArray.map(async (cb, idx) => {
-          // pdfUtils returned split files but we need to know page counts for UI if possible.
-          // Since we can't easily read page count from Uint8Array without re-parsing, we approximate based on chunkSize.
-          const endPageApprox = Math.min(startPage + cSize - 1, startPage + cSize - 1); // Simplification: we might not know exact end page of last chunk without tracking, but splitPdfIntoChunks iterates by chunkSize.
-          const c = {
+        initialChunks = chunkBytesArray.map((chunkBytes, idx) => {
+          const chunkPageCount = Math.min(cSize, chunkBytes.length > 0 ? cSize : 0);
+          const c: OcrChunk = {
             id: `chunk_${idx}`,
             title: `অংশ ${idx + 1}`,
             status: 'pending' as const,
             blocks: [],
             progressMsg: 'অপেক্ষমাণ',
-            pdfBase64: await FileSystem.readAsStringAsync(file.uri, { encoding: FileSystem.EncodingType.Base64 }), // Temporary fill, will be overwritten by chunk content
-            pageCount: cSize
+            pdfBase64: fromUint8Array(chunkBytes),
+            pageCount: chunkPageCount
           };
           startPage += cSize;
           return c;
-        }));
+        });
       } else {
-        const imgBytes = await readFileAsUint8Array(file.uri);
         initialChunks = [{
           id: 'chunk_img',
           title: 'সম্পূর্ণ ছবি',

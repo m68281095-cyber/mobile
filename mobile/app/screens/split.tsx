@@ -1,4 +1,4 @@
-import { router } from 'expo-router';
+﻿import { router } from 'expo-router';
 import React, { useRef, useState } from 'react';
 import { View, Text, TouchableOpacity, ScrollView, Alert, TextInput, StyleSheet } from 'react-native';
 import * as DocumentPicker from 'expo-document-picker';
@@ -166,9 +166,11 @@ export default function SplitScreen() {
       setPhase('result');
 
       // Auto-share
-      if (outUri) {
-        const mime = outName.endsWith('.zip') ? 'application/zip' : 'application/pdf';
-        await Sharing.shareAsync(outUri, { mimeType: mime });
+      const finalUri = zip ? (await (async () => { const name2 = baseName + '_split.zip'; const zipContent2 = await zip.generateAsync({ type: 'uint8array' }); return await saveFile(zipContent2, name2); })()) : firstPartUri;
+      const finalName = zip ? (baseName + '_split.zip') : firstPartName;
+      if (finalUri) {
+        const mime = finalName.endsWith('.zip') ? 'application/zip' : 'application/pdf';
+        await Sharing.shareAsync(finalUri, { mimeType: mime });
       }
     } catch (e: any) {
       console.warn(e);
