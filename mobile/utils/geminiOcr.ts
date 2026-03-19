@@ -1,4 +1,4 @@
-import * as FileSystem from 'expo-file-system/legacy';
+import * as FileSystem from 'expo-file-system';
 import { getPdfjsLocalPath } from './pdfjs-cache';
 
 export type Language = 'bengali' | 'english' | 'arabic' | 'mixed';
@@ -288,12 +288,11 @@ export async function callGeminiOcr(
 }
 
 export function buildPageImageHtml(
-  pdfBase64: string,
+  pdfUri: string,
   startPage: number,
   endPage: number,
 ): string {
   const pdfJsFilename = getPdfjsLocalPath().split('/').pop()!;
-  const safeB64 = pdfBase64.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
   const endScript = endPage < 0 ? 'numPages' : String(endPage);
 
   return `<!DOCTYPE html>
@@ -308,11 +307,7 @@ export function buildPageImageHtml(
       return;
     }
     pdfjsLib.GlobalWorkerOptions.workerSrc = '';
-    var b64 = '${safeB64}';
-    var binary = atob(b64);
-    var buf = new Uint8Array(binary.length);
-    for(var i=0;i<binary.length;i++) buf[i]=binary.charCodeAt(i);
-    var pdf = await pdfjsLib.getDocument({data:buf}).promise;
+    var pdf = await pdfjsLib.getDocument('${pdfUri}').promise;
     var numPages = pdf.numPages;
     var actualEnd = Math.min(${endScript}, numPages);
     var count = actualEnd - ${startPage} + 1;

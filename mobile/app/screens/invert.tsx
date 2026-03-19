@@ -1,13 +1,13 @@
 import { router } from 'expo-router';
 import React, { useRef, useState } from 'react';
-import { View, Text, TouchableOpacity, ScrollView, Alert } from 'react-native';
+import { View, Text, TouchableOpacity, ScrollView, Alert, StyleSheet } from 'react-native';
 import * as DocumentPicker from 'expo-document-picker';
-import * as FileSystem from 'expo-file-system/legacy';
+import * as Sharing from 'expo-sharing';
 import { PDFDocument, rgb, BlendMode, EncryptedPDFError } from 'pdf-lib';
 import {
-  ProgressView, ResultView, ErrorView, FilePicker, SectionCard, ChipButton,
-  saveAndShare, saveToCache, S, usePreloadedFile,
+  ProgressView, ResultView, ErrorView, FilePicker, SectionCard, useToolStyles, usePreloadedFile, readFileAsUint8Array, saveFile, ToolState,
 } from '@/components/ToolShell';
+import { useTheme } from '@/context/ThemeContext';
 import PasswordModal from '@/components/PasswordModal';
 import { usePassword } from '@/context/PasswordContext';
 import { useContinue } from '@/context/ContinueContext';
@@ -25,15 +25,17 @@ const MODES: { key: InvertMode; label: string; desc: string; bgColor: string; te
 export default function InvertScreen() {
   const { getPassword, setPassword } = usePassword();
   const { setContinueFile } = useContinue();
+  const { colors } = useTheme();
   const countPages = usePdfjsPageCount();
+  const ts = useToolStyles();
 
   const [file, setFile] = useState<{ name: string; uri: string } | null>(null);
   const [mode, setMode] = useState<InvertMode>('full');
-  const [phase, setPhase] = useState<'idle' | 'processing' | 'result' | 'error'>('idle');
+  const [phase, setPhase] = useState<ToolState>('idle');
   const [progress, setProgress] = useState(0);
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
-  const [outB64, setOutB64] = useState('');
+  const [outUri, setOutUri] = useState<string | null>(null);
   const [outName, setOutName] = useState('');
 
   const [showPasswordModal, setShowPasswordModal] = useState(false);
@@ -45,9 +47,10 @@ export default function InvertScreen() {
     setFile({ name, uri });
     setPhase('idle');
     try {
-      const bytes = await FileSystem.readAsStringAsync(uri, { encoding: FileSystem.EncodingType.Base64 });
+      const bytes = await readFileAsUint8Array(uri);
+      const b64 = await convertUint8ArrayToBase64(bytes);
       const password = getPassword(name);
-      await countPages(bytes, password);
+      await countPages(b64, password);
     } catch (e: any) {
       const emsg = (e?.message || '').toLowerCase();
       if (emsg.includes('password') || emsg.includes('encrypt')) {
@@ -71,8 +74,9 @@ export default function InvertScreen() {
     const name = pendingName.current;
     if (!uri || !name) return;
     try {
-      const bytes = await FileSystem.readAsStringAsync(uri, { encoding: FileSystem.EncodingType.Base64 });
-      await countPages(bytes, pwd);
+      const bytes = await readFileAsUint8Array(uri);
+      const b64 = await convertUint8ArrayToBase64(bytes);
+      await countPages(b64, pwd);
       setPassword(name, pwd);
       setShowPasswordModal(false);
       setPasswordError('');
@@ -88,7 +92,7 @@ export default function InvertScreen() {
     setPhase('processing'); setProgress(5); setStatus('PDF লোড হচ্ছে...');
     try {
       await new Promise(r => setTimeout(r, 0));
-      const bytes = await FileSystem.readAsStringAsync(file.uri, { encoding: FileSystem.EncodingType.Base64 });
+      const bytes = await readFileAsUint8Array(file.uri);
       const password = getPassword(file.name);
       const doc = await PDFDocument.load(bytes, (password ? { password } : {}) as any);
       const pages = doc.getPages();
@@ -102,27 +106,39 @@ export default function InvertScreen() {
         }
         setProgress(10 + Math.round(((i + 1) / total) * 80));
         setStatus(`পেজ ${i + 1}/${total} ইনভার্ট হচ্ছে`);
-        await new Promise(r => setTimeout(r, 0));
+        if (i % 5 === 0) await new Promise(r => setTimeout(r, 0));
       }
       setStatus('সেভ হচ্ছে...'); await new Promise(r => setTimeout(r, 0));
-      const out = await doc.saveAsBase64();
+      const outBytes = await doc.save();
       const name = `inverted_${file.name}`;
-      setOutB64(out); setOutName(name); setProgress(100); setPhase('result');
-    } catch (e: any) { setError(e.message || 'Invert করতে সমস্যা হয়েছে'); setPhase('error'); }
+      const uri = await saveFile(outBytes, name);
+      setOutUri(uri); setOutName(name); setProgress(100); setPhase('result');
+    } catch (e: any) { 
+        console.warn(e);
+        setError(e.message || 'Invert করতে সমস্যা হয়েছে'); 
+        setPhase('error'); 
+    }
   };
 
   const handleEditMore = async () => {
-    try {
-      const path = await saveToCache(outB64, outName);
-      setContinueFile({ name: outName, uri: path });
+    if (outUri) {
+      setContinueFile({ name: outName, uri: outUri });
       router.push('/');
-    } catch (e: any) { Alert.alert('ত্রুটি', e.message); }
+    }
   };
 
-  const startOver = () => { setFile(null); setPhase('idle'); setProgress(0); setStatus(''); setError(''); };
+  const onShare = async () => {
+    if (outUri) {
+      await Sharing.shareAsync(outUri, { mimeType: 'application/pdf' });
+    }
+  };
+
+  const startOver = () => { setFile(null); setPhase('idle'); setProgress(0); setStatus(''); setError(''); setOutUri(null); };
+
+  const s = styles(colors);
 
   return (
-    <ScrollView style={S.container} contentContainerStyle={S.content}>
+    <ScrollView style={ts.container} contentContainerStyle={ts.content}>
       <PasswordModal
         visible={showPasswordModal}
         fileName={pendingName.current || file?.name || ''}
@@ -137,7 +153,7 @@ export default function InvertScreen() {
           title="Invert সম্পন্ন!"
           outputFileName={outName}
           onFileNameChange={setOutName}
-          onShare={() => saveAndShare(outB64, outName).catch(e => Alert.alert('ত্রুটি', e.message))}
+          onShare={onShare}
           onStartOver={startOver}
           onEditMore={handleEditMore}
           accentColor={COLOR}
@@ -146,15 +162,15 @@ export default function InvertScreen() {
       {phase === 'error' && <ErrorView message={error} onRetry={process} onStartOver={startOver} />}
       {phase === 'idle' && (
         <>
-          <Text style={S.desc}>PDF এর রঙ উল্টে দিন — রাতের পড়ার জন্য Dark Mode তৈরি করুন</Text>
+          <Text style={ts.desc}>PDF এর রঙ উল্টে দিন — রাতের পড়ার জন্য Dark Mode তৈরি করুন</Text>
 
           <SectionCard>
-            <Text style={S.label}>ইনভার্ট মোড বেছে নিন</Text>
+            <Text style={s.label}>ইনভার্ট মোড বেছে নিন</Text>
             {MODES.map(m => (
               <TouchableOpacity key={m.key} onPress={() => setMode(m.key)}
                 style={{ flexDirection: 'row', alignItems: 'center', padding: 12, borderRadius: 10,
-                  borderWidth: 1.5, borderColor: mode === m.key ? COLOR : '#E2E8F0',
-                  backgroundColor: mode === m.key ? '#EEF2FF' : '#F8FAFC', marginBottom: 10 }}
+                  borderWidth: 1.5, borderColor: mode === m.key ? COLOR : colors.cardBorder,
+                  backgroundColor: mode === m.key ? COLOR + '14' : colors.bg, marginBottom: 10 }}
                 activeOpacity={0.7}>
                 <View style={{ marginRight: 12 }}>
                   <View style={{ width: 52, height: 40, borderRadius: 6, backgroundColor: m.bgColor,
@@ -163,17 +179,17 @@ export default function InvertScreen() {
                   </View>
                 </View>
                 <View style={{ flex: 1 }}>
-                  <Text style={{ fontSize: 13, fontWeight: '700', color: mode === m.key ? COLOR : '#334155' }}>{m.label}</Text>
-                  <Text style={{ fontSize: 11, color: '#94A3B8', marginTop: 2 }}>{m.desc}</Text>
+                  <Text style={{ fontSize: 13, fontWeight: '700', color: mode === m.key ? COLOR : colors.text }}>{m.label}</Text>
+                  <Text style={{ fontSize: 11, color: colors.textMuted, marginTop: 2 }}>{m.desc}</Text>
                 </View>
                 {mode === m.key && <Text style={{ color: COLOR, fontSize: 16 }}>✓</Text>}
               </TouchableOpacity>
             ))}
 
             <View style={{ marginTop: 4 }}>
-              <Text style={{ fontSize: 12, color: '#6D28D9', fontWeight: '600', marginBottom: 8 }}>📊 Before → After প্রিভিউ:</Text>
+              <Text style={{ fontSize: 12, color: COLOR, fontWeight: '600', marginBottom: 8 }}>📊 Before → After প্রিভিউ:</Text>
               <View style={{ flexDirection: 'row', gap: 12, alignItems: 'center' }}>
-                <View style={{ flex: 1, borderRadius: 8, borderWidth: 1, borderColor: '#E2E8F0', overflow: 'hidden' }}>
+                <View style={{ flex: 1, borderRadius: 8, borderWidth: 1, borderColor: colors.cardBorder, overflow: 'hidden' }}>
                   <View style={{ backgroundColor: '#fff', padding: 10, alignItems: 'center' }}>
                     <Text style={{ fontSize: 10, color: '#94A3B8', marginBottom: 4 }}>Before</Text>
                     <View style={{ width: '100%', height: 3, backgroundColor: '#1E293B', borderRadius: 2, marginBottom: 3 }} />
@@ -196,8 +212,8 @@ export default function InvertScreen() {
 
           <FilePicker onPick={pickFile} color={COLOR} fileName={file?.name} />
           {file && (
-            <TouchableOpacity style={[S.actionBtn, { backgroundColor: COLOR }]} onPress={process}>
-              <Text style={S.actionBtnText}>Invert ও Save করুন</Text>
+            <TouchableOpacity style={[ts.actionBtn, { backgroundColor: COLOR }]} onPress={process}>
+              <Text style={ts.actionBtnText}>Invert ও Save করুন</Text>
             </TouchableOpacity>
           )}
         </>
@@ -205,3 +221,18 @@ export default function InvertScreen() {
     </ScrollView>
   );
 }
+
+// Helper to convert Uint8Array to B64 for countPages (required by webview)
+async function convertUint8ArrayToBase64(uint8: Uint8Array): Promise<string> {
+    const CHUNK_SIZE = 0x8000;
+    let b64 = "";
+    for (let i = 0; i < uint8.length; i += CHUNK_SIZE) {
+        b64 += String.fromCharCode.apply(null, uint8.subarray(i, i + CHUNK_SIZE) as any);
+    }
+    return btoa(b64);
+}
+
+const styles = (colors: any) => StyleSheet.create({
+    label: { fontSize: 13, fontWeight: '700', color: colors.text, marginBottom: 10 },
+});
+

@@ -1,14 +1,15 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { Platform, View } from 'react-native';
-import * as FileSystem from 'expo-file-system/legacy';
+import * as FileSystem from 'expo-file-system';
 import { getPdfjsLocalPath, isPdfjsCached } from '@/utils/pdfjs-cache';
+import { fromUint8Array, toUint8Array } from '@/components/ToolShell';
 
 let NativeWebView: any = null;
 if (Platform.OS !== 'web') {
   NativeWebView = require('react-native-webview').WebView;
 }
 
-export type CountPagesFn = (b64: string, password?: string) => Promise<number>;
+export type CountPagesFn = (data: string | Uint8Array, password?: string) => Promise<number>;
 
 const PdfjsPageCounterContext = createContext<CountPagesFn>(async () => 0);
 
@@ -86,7 +87,7 @@ export function PdfjsPageCounterProvider({ children }: { children: React.ReactNo
     if (Platform.OS === 'web') return;
     buildCounterHtml().then((path) => {
       if (path) setHtmlUri('file://' + path);
-    }).catch(() => {});
+    }).catch((e) => { console.warn('buildCounterHtml failed:', e); });
   }, []);
 
   const onMessage = useCallback((event: any) => {
@@ -107,17 +108,18 @@ export function PdfjsPageCounterProvider({ children }: { children: React.ReactNo
           pending.reject(new Error(msg.message));
         }
       }
-    } catch {}
+    } catch (e) { console.warn('PdfjsPageCounter onMessage parse error:', e); }
   }, []);
 
-  const countPagesNative = useCallback(async (b64: string, password = ''): Promise<number> => {
+  const countPagesNative = useCallback(async (data: string | Uint8Array, password = ''): Promise<number> => {
     if (!readyRef.current || !webviewRef.current) {
-      return fallbackCount(b64, password);
+      return fallbackCount(data, password);
     }
     return new Promise((resolve, reject) => {
       const requestId = Math.random().toString(36).slice(2) + Date.now().toString(36);
       pendingMap.current.set(requestId, { resolve, reject });
 
+      const b64 = typeof data === 'string' ? data : fromUint8Array(data);
       const msg = JSON.stringify({ type: 'countRequest', b64, password, requestId });
       webviewRef.current.postMessage(msg);
 
@@ -130,8 +132,8 @@ export function PdfjsPageCounterProvider({ children }: { children: React.ReactNo
     });
   }, []);
 
-  const countPagesWeb = useCallback((b64: string, password = ''): Promise<number> => {
-    return fallbackCount(b64, password);
+  const countPagesWeb = useCallback((data: string | Uint8Array, password = ''): Promise<number> => {
+    return fallbackCount(data, password);
   }, []);
 
   const countPages: CountPagesFn = Platform.OS === 'web' ? countPagesWeb : countPagesNative;
@@ -158,17 +160,22 @@ export function PdfjsPageCounterProvider({ children }: { children: React.ReactNo
   );
 }
 
-async function fallbackCount(b64: string, _password: string): Promise<number> {
-  try {
-    const { PDFDocument } = await import('pdf-lib');
-    const binary = atob(b64);
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i++) {
-      bytes[i] = binary.charCodeAt(i);
+
+
+function fallbackCount(data: string | Uint8Array, _password: string): Promise<number> {
+  return (async () => {
+    try {
+      const { PDFDocument } = await import('pdf-lib');
+      let bytes: Uint8Array;
+      if (typeof data === 'string') {
+        bytes = toUint8Array(data);
+      } else {
+        bytes = data;
+      }
+      const doc = await PDFDocument.load(bytes, { ignoreEncryption: true });
+      return doc.getPageCount();
+    } catch {
+      return 0;
     }
-    const doc = await PDFDocument.load(bytes, { ignoreEncryption: true });
-    return doc.getPageCount();
-  } catch {
-    return 0;
-  }
+  })();
 }

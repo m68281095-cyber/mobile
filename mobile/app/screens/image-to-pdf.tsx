@@ -1,11 +1,14 @@
 import React, { useState } from 'react';
-import { View, Text, TouchableOpacity, ScrollView, Image, Alert, Modal, Dimensions } from 'react-native';
+import { View, Text, TouchableOpacity, ScrollView, Image, Alert, Modal, Dimensions, StyleSheet } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
-import * as FileSystem from 'expo-file-system/legacy';
+import * as FileSystem from 'expo-file-system';
 import { PDFDocument, degrees } from 'pdf-lib';
 import {
-  ProgressView, ResultView, ErrorView, SectionCard, ChipButton, saveAndShare, S,
+  ProgressView, ResultView, ErrorView, SectionCard, ChipButton, saveFile, useToolStyles, saveFile, ToolState,
 } from '@/components/ToolShell';
+import { useTheme } from '@/context/ThemeContext';
+import { useContinue } from '@/context/ContinueContext';
+import { router } from 'expo-router';
 
 const COLOR = '#0284C7';
 
@@ -57,15 +60,19 @@ const getRotatedDrawParams = (
 const { width: SCREEN_W, height: SCREEN_H } = Dimensions.get('window');
 
 export default function ImageToPdfScreen() {
+  const { colors } = useTheme();
+  const { setContinueFile } = useContinue();
+  const ts = useToolStyles();
+
   const [images, setImages] = useState<ImgItem[]>([]);
   const [pageSize, setPageSize] = useState<PageSize>('fit');
   const [orientation, setOrientation] = useState<Orientation>('portrait');
   const [margin, setMargin] = useState<Margin>('none');
-  const [phase, setPhase] = useState<'idle' | 'processing' | 'result' | 'error'>('idle');
+  const [phase, setPhase] = useState<ToolState>('idle');
   const [progress, setProgress] = useState(0);
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
-  const [outB64, setOutB64] = useState('');
+  const [outUri, setOutUri] = useState<string | null>(null);
   const [outName, setOutName] = useState('images.pdf');
   const [previewIdx, setPreviewIdx] = useState<number | null>(null);
 
@@ -78,17 +85,17 @@ export default function ImageToPdfScreen() {
       quality: 0.9,
     });
     if (!result.canceled) {
-      const newImgs: ImgItem[] = result.assets.map((a: any) => ({
+      const newImgs: ImgItem[] = result.assets.map((a) => ({
         uri: a.uri,
-        id: Math.random().toString(36).substr(2, 9),
+        id: Math.random().toString(36).substring(2, 11),
         rotation: 0,
         name: a.fileName || a.uri.split('/').pop() || 'ছবি',
       }));
-      setImages(prev => [...prev, ...newImgs]);
+      setImages((prev: ImgItem[]) => [...prev, ...newImgs]);
     }
   };
 
-  const removeImage = (id: string) => setImages(prev => prev.filter(img => img.id !== id));
+  const removeImage = (id: string) => setImages((prev: ImgItem[]) => prev.filter((img: ImgItem) => img.id !== id));
   const moveImage = (i: number, dir: -1 | 1) => {
     const arr = [...images]; const j = i + dir;
     if (j < 0 || j >= arr.length) return;
@@ -96,28 +103,20 @@ export default function ImageToPdfScreen() {
   };
 
   const rotateRight = (id: string) => {
-    setImages(prev => prev.map(img =>
+    setImages((prev: ImgItem[]) => prev.map((img: ImgItem) =>
       img.id === id ? { ...img, rotation: ((img.rotation + 90) % 360) as Rotation } : img
     ));
   };
 
   const rotateLeft = (id: string) => {
-    setImages(prev => prev.map(img =>
+    setImages((prev: ImgItem[]) => prev.map((img: ImgItem) =>
       img.id === id ? { ...img, rotation: ((img.rotation + 270) % 360) as Rotation } : img
     ));
   };
 
-  const sortAZ = () => {
-    setImages(prev => [...prev].sort((a, b) => a.name.localeCompare(b.name)));
-  };
-
-  const sortZA = () => {
-    setImages(prev => [...prev].sort((a, b) => b.name.localeCompare(a.name)));
-  };
-
-  const reverseOrder = () => {
-    setImages(prev => [...prev].reverse());
-  };
+  const sortAZ = () => setImages((prev: ImgItem[]) => [...prev].sort((a, b) => a.name.localeCompare(b.name)));
+  const sortZA = () => setImages((prev: ImgItem[]) => [...prev].sort((a, b) => b.name.localeCompare(a.name)));
+  const reverseOrder = () => setImages((prev: ImgItem[]) => [...prev].reverse());
 
   const getPageDims = (imgW: number, imgH: number, rot: Rotation): [number, number] => {
     if (pageSize === 'fit') {
@@ -143,7 +142,7 @@ export default function ImageToPdfScreen() {
         const b64 = await FileSystem.readAsStringAsync(img.uri, { encoding: FileSystem.EncodingType.Base64 });
         const uri = img.uri.toLowerCase();
         const isJpeg = uri.endsWith('.jpg') || uri.endsWith('.jpeg');
-        let embedded: any;
+        let embedded: any; // Type 'any' used here because pdf-lib's PDFImage doesn't export its specific type easily in some versions or needs careful import
         try {
           embedded = isJpeg ? await pdfDoc.embedJpg(b64) : await pdfDoc.embedPng(b64);
         } catch {
@@ -158,26 +157,35 @@ export default function ImageToPdfScreen() {
           x, y, width: drawW, height: drawH,
           rotate: img.rotation !== 0 ? degrees(img.rotation) : undefined,
         });
-        setProgress(5 + Math.round(((i + 1) / images.length) * 80));
+        setProgress(5 + Math.round(((i + 1) / images.length) * 85));
       }
-      setProgress(90); setStatus('PDF সেভ হচ্ছে...'); await new Promise(r => setTimeout(r, 0));
-      const out = await pdfDoc.saveAsBase64();
+      setProgress(95); setStatus('সেভ হচ্ছে...'); await new Promise(r => setTimeout(r, 0));
+      const outBytes = await pdfDoc.save();
       const name = `images_${Date.now()}.pdf`;
-      setOutB64(out); setOutName(name);
-      setProgress(100); setStatus('সম্পন্ন!');
-      setPhase('result');
+      const uri = await saveFile(outBytes, name);
+      setOutUri(uri); setOutName(name); setProgress(100); setPhase('result');
     } catch (e: any) {
+      console.warn(e);
       setError(e.message || 'PDF তৈরি করতে সমস্যা হয়েছে');
       setPhase('error');
     }
   };
 
-  const startOver = () => { setImages([]); setPhase('idle'); setProgress(0); setStatus(''); setError(''); };
+  const startOver = () => { setImages([]); setPhase('idle'); setProgress(0); setStatus(''); setError(''); setOutUri(null); };
+
+  const handleEditMore = async () => {
+    if (outUri) {
+      setContinueFile({ name: outName, uri: outUri });
+      router.push('/');
+    }
+  };
 
   const openPreview = (idx: number) => setPreviewIdx(idx);
   const closePreview = () => setPreviewIdx(null);
-  const prevPreview = () => setPreviewIdx(i => (i !== null && i > 0 ? i - 1 : i));
-  const nextPreview = () => setPreviewIdx(i => (i !== null && i < images.length - 1 ? i + 1 : i));
+  const prevPreview = () => setPreviewIdx((i: number | null) => (i !== null && i > 0 ? i - 1 : i));
+  const nextPreview = () => setPreviewIdx((i: number | null) => (i !== null && i < images.length - 1 ? i + 1 : i));
+
+  const s = styles(colors);
 
   return (
     <>
@@ -198,12 +206,12 @@ export default function ImageToPdfScreen() {
                   width: SCREEN_W - 32,
                   height: SCREEN_H * 0.7,
                   borderRadius: 10,
-                  resizeMode: 'contain',
+                  resizeMode: 'contain' as const,
                   transform: [{ rotate: `${images[previewIdx].rotation}deg` }],
                 }}
               />
               <Text style={{ color: 'rgba(255,255,255,0.7)', fontSize: 12, marginTop: 12, textAlign: 'center' }}>
-                {images[previewIdx].name}  •  {ROT_LABELS[images[previewIdx].rotation]}
+                {images[previewIdx].name}  •  {ROT_LABELS[images[previewIdx].rotation as Rotation]}
               </Text>
               <View style={{ flexDirection: 'row', gap: 20, marginTop: 16 }}>
                 <TouchableOpacity onPress={prevPreview} disabled={previewIdx === 0}
@@ -220,87 +228,77 @@ export default function ImageToPdfScreen() {
         </View>
       </Modal>
 
-      <ScrollView style={S.container} contentContainerStyle={S.content}>
+      <ScrollView style={ts.container} contentContainerStyle={ts.content}>
         {phase === 'processing' && <ProgressView progress={progress} statusText={status} label="PDF তৈরি হচ্ছে..." accentColor={COLOR} />}
         {phase === 'result' && (
           <ResultView title="PDF তৈরি সম্পন্ন!" subtitle={`${images.length}টি ছবি থেকে PDF তৈরি হয়েছে`} outputFileName={outName} onFileNameChange={setOutName}
-            onShare={() => saveAndShare(outB64, outName).catch(e => Alert.alert('ত্রুটি', e.message))}
-            onStartOver={startOver} accentColor={COLOR} />
+            onShare={() => outUri && saveFile(outUri, outName).catch((e: Error) => Alert.alert('ত্রুটি', e.message))}
+            onStartOver={startOver} onEditMore={handleEditMore} accentColor={COLOR} />
         )}
         {phase === 'error' && <ErrorView message={error} onRetry={process} onStartOver={startOver} />}
         {phase === 'idle' && (
           <>
-            <Text style={S.desc}>ছবি থেকে PDF তৈরি করুন — প্রতিটি ছবি আলাদাভাবে ঘোরান ও সাজান</Text>
+            <Text style={ts.desc}>ছবি থেকে PDF তৈরি করুন — প্রতিটি ছবি আলাদাভাবে ঘোরান ও সাজান</Text>
 
             <TouchableOpacity
               onPress={pickImages}
-              style={{ borderWidth: 2, borderColor: COLOR, borderStyle: 'dashed', borderRadius: 12, padding: 20, alignItems: 'center', backgroundColor: '#F0F9FF' }}
+              style={[s.dropZone, { borderColor: COLOR, backgroundColor: colors.bgAlt || '#F0F9FF' }]}
               activeOpacity={0.7}
             >
               <Text style={{ fontSize: 28, marginBottom: 6 }}>🖼️</Text>
               <Text style={{ fontSize: 15, fontWeight: '700', color: COLOR }}>+ ছবি যোগ করুন</Text>
-              <Text style={{ fontSize: 12, color: '#94A3B8', marginTop: 2 }}>JPEG, PNG, WebP সাপোর্টেড • একাধিক ছবি বেছে নিন</Text>
+              <Text style={{ fontSize: 12, color: colors.textMuted, marginTop: 2 }}>JPEG, PNG, WebP সাপোর্টেড • একাধিক ছবি বেছে নিন</Text>
             </TouchableOpacity>
 
             {images.length > 0 && (
               <>
                 <SectionCard>
-                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-                    <Text style={S.label}>{images.length}টি ছবি</Text>
-                    <View style={{ flexDirection: 'row', gap: 6 }}>
-                      <TouchableOpacity onPress={sortAZ}
-                        style={{ backgroundColor: '#EFF6FF', borderRadius: 6, paddingHorizontal: 9, paddingVertical: 4, borderWidth: 1, borderColor: '#BFDBFE' }}>
-                        <Text style={{ color: COLOR, fontSize: 11, fontWeight: '700' }}>A→Z</Text>
+                  <View style={s.listHeader}>
+                    <Text style={[ts.label, { marginBottom: 0 }]}>{images.length}টি ছবি</Text>
+                    <View style={s.sortRow}>
+                      <TouchableOpacity onPress={sortAZ} style={[s.sortBtn, { backgroundColor: colors.bgAlt, borderColor: colors.cardBorder }]}>
+                        <Text style={[s.sortBtnText, { color: COLOR }]}>A→Z</Text>
                       </TouchableOpacity>
-                      <TouchableOpacity onPress={sortZA}
-                        style={{ backgroundColor: '#EFF6FF', borderRadius: 6, paddingHorizontal: 9, paddingVertical: 4, borderWidth: 1, borderColor: '#BFDBFE' }}>
-                        <Text style={{ color: COLOR, fontSize: 11, fontWeight: '700' }}>Z→A</Text>
+                      <TouchableOpacity onPress={sortZA} style={[s.sortBtn, { backgroundColor: colors.bgAlt, borderColor: colors.cardBorder }]}>
+                        <Text style={[s.sortBtnText, { color: COLOR }]}>Z→A</Text>
                       </TouchableOpacity>
-                      <TouchableOpacity onPress={reverseOrder}
-                        style={{ backgroundColor: '#F1F5F9', borderRadius: 6, paddingHorizontal: 9, paddingVertical: 4 }}>
-                        <Text style={{ color: '#475569', fontSize: 11, fontWeight: '700' }}>↕ উল্টান</Text>
+                      <TouchableOpacity onPress={reverseOrder} style={[s.sortBtn, { backgroundColor: colors.bgAlt }]}>
+                        <Text style={[s.sortBtnText, { color: colors.textSub }]}>↕ উল্টান</Text>
                       </TouchableOpacity>
-                      <TouchableOpacity onPress={() => setImages([])}
-                        style={{ backgroundColor: '#FEE2E2', borderRadius: 6, paddingHorizontal: 9, paddingVertical: 4 }}>
-                        <Text style={{ color: '#DC2626', fontSize: 11, fontWeight: '700' }}>সব মুছুন</Text>
+                      <TouchableOpacity onPress={() => setImages([])} style={[s.sortBtn, { backgroundColor: '#FEE2E2' }]}>
+                        <Text style={[s.sortBtnText, { color: '#DC2626' }]}>সব মুছুন</Text>
                       </TouchableOpacity>
                     </View>
                   </View>
                   <View style={{ gap: 8 }}>
-                    {images.map((img, i) => (
-                      <View key={img.id} style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: '#F8FAFC', borderRadius: 8, borderWidth: 1, borderColor: '#E2E8F0', padding: 8 }}>
+                    {images.map((img: ImgItem, i: number) => (
+                      <View key={img.id} style={[s.imgRow, { backgroundColor: colors.bgAlt || '#F8FAFC', borderColor: colors.cardBorder }]}>
                         <TouchableOpacity onPress={() => openPreview(i)} activeOpacity={0.8}>
-                          <Image source={{ uri: img.uri }} style={{
-                            width: 52, height: 52, borderRadius: 6, backgroundColor: '#E2E8F0',
-                            transform: [{ rotate: `${img.rotation}deg` }],
-                          }} />
-                          <View style={{ position: 'absolute', bottom: 2, right: 2, backgroundColor: 'rgba(0,0,0,0.55)', borderRadius: 4, paddingHorizontal: 3, paddingVertical: 1 }}>
+                          <Image source={{ uri: img.uri }} style={[s.imgThumb, { backgroundColor: colors.cardBorder, transform: [{ rotate: `${img.rotation}deg` }] }]} />
+                          <View style={s.previewBadge}>
                             <Text style={{ color: '#fff', fontSize: 8 }}>🔍</Text>
                           </View>
                         </TouchableOpacity>
                         <View style={{ flex: 1, marginLeft: 10 }}>
-                          <Text style={{ fontSize: 11, color: '#334155', fontWeight: '600' }} numberOfLines={1}>{img.name}</Text>
-                          <Text style={{ fontSize: 10, color: '#94A3B8' }}>পেজ {i + 1}/{images.length}</Text>
+                          <Text style={{ fontSize: 11, color: colors.text, fontWeight: '600' }} numberOfLines={1}>{img.name}</Text>
+                          <Text style={{ fontSize: 10, color: colors.textMuted }}>পেজ {i + 1}/{images.length}</Text>
                         </View>
-                        <View style={{ flexDirection: 'row', gap: 4, marginRight: 4, alignItems: 'center' }}>
-                          <TouchableOpacity
-                            onPress={() => rotateLeft(img.id)}
-                            style={{ paddingHorizontal: 7, paddingVertical: 4, borderRadius: 6, backgroundColor: '#F1F5F9', borderWidth: 1, borderColor: '#E2E8F0' }}>
-                            <Text style={{ fontSize: 14, color: '#475569' }}>↺</Text>
+                        <View style={s.actionRow}>
+                          <TouchableOpacity onPress={() => rotateLeft(img.id)} style={[s.iconBtn, { backgroundColor: colors.bg, borderColor: colors.cardBorder }]}>
+                            <Text style={{ fontSize: 14, color: colors.textSub }}>↺</Text>
                           </TouchableOpacity>
-                          <TouchableOpacity
-                            onPress={() => rotateRight(img.id)}
-                            style={{ paddingHorizontal: 7, paddingVertical: 4, borderRadius: 6, backgroundColor: img.rotation !== 0 ? COLOR + '20' : '#F1F5F9', borderWidth: 1, borderColor: img.rotation !== 0 ? COLOR + '60' : '#E2E8F0' }}>
-                            <Text style={{ fontSize: 11, color: img.rotation !== 0 ? COLOR : '#94A3B8', fontWeight: '700' }}>↻ {ROT_LABELS[img.rotation]}</Text>
+                          <TouchableOpacity onPress={() => rotateRight(img.id)}
+                            style={[s.iconBtn, { backgroundColor: img.rotation !== 0 ? COLOR + '20' : colors.bg, borderColor: img.rotation !== 0 ? COLOR + '60' : colors.cardBorder }]}>
+                            <Text style={{ fontSize: 10, color: img.rotation !== 0 ? COLOR : colors.textMuted, fontWeight: '700' }}>↻ {ROT_LABELS[img.rotation as Rotation]}</Text>
                           </TouchableOpacity>
-                          <TouchableOpacity onPress={() => moveImage(i, -1)} disabled={i === 0} style={{ width: 28, height: 28, borderRadius: 6, backgroundColor: i === 0 ? '#F1F5F9' : '#E0F2FE', alignItems: 'center', justifyContent: 'center' }}>
-                            <Text style={{ fontSize: 14, color: i === 0 ? '#CBD5E1' : COLOR }}>↑</Text>
+                          <TouchableOpacity onPress={() => moveImage(i, -1)} disabled={i === 0} style={[s.moveBtn, { backgroundColor: i === 0 ? colors.bg : COLOR + '14' }]}>
+                            <Text style={{ fontSize: 14, color: i === 0 ? colors.textMuted : COLOR }}>↑</Text>
                           </TouchableOpacity>
-                          <TouchableOpacity onPress={() => moveImage(i, 1)} disabled={i === images.length - 1} style={{ width: 28, height: 28, borderRadius: 6, backgroundColor: i === images.length - 1 ? '#F1F5F9' : '#E0F2FE', alignItems: 'center', justifyContent: 'center' }}>
-                            <Text style={{ fontSize: 14, color: i === images.length - 1 ? '#CBD5E1' : COLOR }}>↓</Text>
+                          <TouchableOpacity onPress={() => moveImage(i, 1)} disabled={i === images.length - 1} style={[s.moveBtn, { backgroundColor: i === images.length - 1 ? colors.bg : COLOR + '14' }]}>
+                            <Text style={{ fontSize: 14, color: i === images.length - 1 ? colors.textMuted : COLOR }}>↓</Text>
                           </TouchableOpacity>
                         </View>
-                        <TouchableOpacity onPress={() => removeImage(img.id)} style={{ width: 28, height: 28, borderRadius: 14, backgroundColor: '#FEE2E2', alignItems: 'center', justifyContent: 'center' }}>
+                        <TouchableOpacity onPress={() => removeImage(img.id)} style={s.removeBtn}>
                           <Text style={{ color: '#DC2626', fontSize: 14, fontWeight: '700' }}>×</Text>
                         </TouchableOpacity>
                       </View>
@@ -309,31 +307,31 @@ export default function ImageToPdfScreen() {
                 </SectionCard>
 
                 <SectionCard>
-                  <Text style={S.label}>পেজ সাইজ</Text>
-                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
+                  <Text style={ts.label}>পেজ সাইজ</Text>
+                  <View style={s.chipRow}>
                     {PAGE_SIZES.map(ps => (
-                      <ChipButton key={ps.key} label={ps.label} active={pageSize === ps.key} color={COLOR} onPress={() => setPageSize(ps.key)} />
+                      <ChipButton label={ps.label} active={pageSize === ps.key} color={COLOR} onPress={() => setPageSize(ps.key)} />
                     ))}
                   </View>
                   {pageSize !== 'fit' && (
                     <>
-                      <Text style={S.label}>Orientation</Text>
-                      <View style={{ flexDirection: 'row', gap: 8, marginBottom: 12 }}>
+                      <Text style={ts.label}>Orientation</Text>
+                      <View style={s.chipRow}>
                         <ChipButton label="📄 Portrait" active={orientation === 'portrait'} color={COLOR} onPress={() => setOrientation('portrait')} />
                         <ChipButton label="📋 Landscape" active={orientation === 'landscape'} color={COLOR} onPress={() => setOrientation('landscape')} />
                       </View>
                     </>
                   )}
-                  <Text style={S.label}>Margin</Text>
-                  <View style={{ flexDirection: 'row', gap: 8 }}>
+                  <Text style={ts.label}>Margin</Text>
+                  <View style={s.chipRow}>
                     {MARGINS.map(m => (
-                      <ChipButton key={m.key} label={m.label} active={margin === m.key} color={COLOR} onPress={() => setMargin(m.key)} />
+                      <ChipButton label={m.label} active={margin === m.key} color={COLOR} onPress={() => setMargin(m.key)} />
                     ))}
                   </View>
                 </SectionCard>
 
-                <TouchableOpacity style={[S.actionBtn, { backgroundColor: COLOR }]} onPress={process}>
-                  <Text style={S.actionBtnText}>{images.length}টি ছবি → PDF তৈরি করুন</Text>
+                <TouchableOpacity style={[ts.actionBtn, { backgroundColor: COLOR }]} onPress={process}>
+                  <Text style={ts.actionBtnText}>{images.length}টি ছবি → PDF তৈরি করুন</Text>
                 </TouchableOpacity>
               </>
             )}
@@ -343,3 +341,39 @@ export default function ImageToPdfScreen() {
     </>
   );
 }
+
+const styles = (colors: {
+  bg: string;
+  bgAlt?: string;
+  card: string;
+  cardBorder: string;
+  text: string;
+  textSub: string;
+  textMuted: string;
+  label: string;
+  chip: string;
+  progressBg: string;
+  logBox: string;
+  logText: string;
+  shadow: string;
+  danger: string;
+  dangerBg: string;
+  input: string;
+  inputBorder: string;
+  sectionHeader: string;
+}) => StyleSheet.create({
+  dropZone: { borderWidth: 2, borderStyle: 'dashed', borderRadius: 12, padding: 20, alignItems: 'center', marginBottom: 16 },
+  listHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 },
+  sortRow: { flexDirection: 'row', gap: 6 },
+  sortBtn: { borderRadius: 6, paddingHorizontal: 9, paddingVertical: 4, borderWidth: 1, borderColor: 'transparent' },
+  sortBtnText: { fontSize: 11, fontWeight: '700' },
+  imgRow: { flexDirection: 'row', alignItems: 'center', borderRadius: 8, borderWidth: 1, padding: 8 },
+  imgThumb: { width: 52, height: 52, borderRadius: 6 },
+  previewBadge: { position: 'absolute', bottom: 2, right: 2, backgroundColor: 'rgba(0,0,0,0.55)', borderRadius: 4, paddingHorizontal: 3, paddingVertical: 1 },
+  actionRow: { flexDirection: 'row', gap: 4, marginRight: 4, alignItems: 'center' },
+  iconBtn: { paddingHorizontal: 7, paddingVertical: 4, borderRadius: 6, borderWidth: 1 },
+  moveBtn: { width: 28, height: 28, borderRadius: 6, alignItems: 'center', justifyContent: 'center' },
+  removeBtn: { width: 28, height: 28, borderRadius: 14, backgroundColor: '#FEE2E2', alignItems: 'center', justifyContent: 'center' },
+  chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 12 },
+});
+

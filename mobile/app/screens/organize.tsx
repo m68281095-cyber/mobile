@@ -3,13 +3,13 @@ import React, { useState, useRef } from 'react';
 import { View, Text, TouchableOpacity, ScrollView, Alert, TextInput, StyleSheet } from 'react-native';
 import { GestureDetector, Gesture } from 'react-native-gesture-handler';
 import * as DocumentPicker from 'expo-document-picker';
-import * as FileSystem from 'expo-file-system/legacy';
+import * as FileSystem from 'expo-file-system';
+import * as Sharing from 'expo-sharing';
 import { PDFDocument, EncryptedPDFError } from 'pdf-lib';
 import {
-  ProgressView, ResultView, ErrorView, FilePicker, SectionCard, saveAndShare, saveToCache, useToolStyles, usePreloadedFile,
+  ProgressView, ResultView, ErrorView, FilePicker, SectionCard, useToolStyles, usePreloadedFile, readFileAsUint8Array, saveFile, ToolState,
 } from '@/components/ToolShell';
 import { useTheme } from '@/context/ThemeContext';
-import PdfThumbnail from '@/components/PdfThumbnail';
 import PasswordModal from '@/components/PasswordModal';
 import { usePassword } from '@/context/PasswordContext';
 import { useContinue } from '@/context/ContinueContext';
@@ -24,14 +24,13 @@ export default function OrganizeScreen() {
   const countPages = usePdfjsPageCount();
 
   const [file, setFile] = useState<{ name: string; uri: string } | null>(null);
-  const [pdfB64, setPdfB64] = useState<string | null>(null);
   const [order, setOrder] = useState<number[]>([]);
   const [pageCount, setPageCount] = useState(0);
-  const [phase, setPhase] = useState<'idle' | 'processing' | 'result' | 'error'>('idle');
+  const [phase, setPhase] = useState<ToolState>('idle');
   const [progress, setProgress] = useState(0);
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
-  const [outB64, setOutB64] = useState('');
+  const [outUri, setOutUri] = useState<string | null>(null);
   const [outName, setOutName] = useState('');
   const [posInputs, setPosInputs] = useState<string[]>([]);
   const [draggingIdx, setDraggingIdx] = useState<number | null>(null);
@@ -47,11 +46,10 @@ export default function OrganizeScreen() {
   const loadFile = async (uri: string, name: string) => {
     setFile({ name, uri });
     try {
-      const bytes = await FileSystem.readAsStringAsync(uri, { encoding: FileSystem.EncodingType.Base64 });
+      const bytes = await readFileAsUint8Array(uri);
       const password = getPassword(name);
       const n = await countPages(bytes, password);
       const arr = Array.from({ length: n }, (_, i) => i);
-      setPdfB64(bytes);
       setPageCount(n); setOrder(arr); setPosInputs(arr.map((_, i) => String(i + 1))); setPhase('idle');
     } catch (e: any) {
       const emsg = (e?.message || '').toLowerCase();
@@ -80,11 +78,10 @@ export default function OrganizeScreen() {
     const name = pendingName.current;
     if (!uri || !name) return;
     try {
-      const bytes = await FileSystem.readAsStringAsync(uri, { encoding: FileSystem.EncodingType.Base64 });
+      const bytes = await readFileAsUint8Array(uri);
       const n = await countPages(bytes, pwd);
       const arr = Array.from({ length: n }, (_, i) => i);
       setPassword(name, pwd);
-      setPdfB64(bytes);
       setFile({ name, uri });
       setPageCount(n); setOrder(arr); setPosInputs(arr.map((_, i) => String(i + 1))); setPhase('idle');
       setShowPasswordModal(false);
@@ -97,11 +94,16 @@ export default function OrganizeScreen() {
   };
 
   const handleEditMore = async () => {
-    try {
-      const path = await saveToCache(outB64, outName);
-      setContinueFile({ name: outName, uri: path });
+    if (outUri) {
+      setContinueFile({ name: outName, uri: outUri });
       router.push('/');
-    } catch (e: any) { Alert.alert('ত্রুটি', e.message); }
+    }
+  };
+
+  const onShare = async () => {
+    if (outUri) {
+      await Sharing.shareAsync(outUri, { mimeType: 'application/pdf' });
+    }
   };
 
   const move = (i: number, dir: -1 | 1) => {
@@ -150,7 +152,7 @@ export default function OrganizeScreen() {
     setPhase('processing'); setProgress(5); setStatus('PDF লোড হচ্ছে...');
     try {
       await new Promise(r => setTimeout(r, 0));
-      const bytes = await FileSystem.readAsStringAsync(file.uri, { encoding: FileSystem.EncodingType.Base64 });
+      const bytes = await readFileAsUint8Array(file.uri);
       const password = getPassword(file.name);
       const src = await PDFDocument.load(bytes, (password ? { password } : {}) as any);
       const out = await PDFDocument.create();
@@ -159,9 +161,10 @@ export default function OrganizeScreen() {
       const copied = await out.copyPages(src, order);
       copied.forEach((p: any) => { out.addPage(p); });
       setProgress(85); setStatus('সেভ হচ্ছে...'); await new Promise(r => setTimeout(r, 0));
-      const outBytes = await out.saveAsBase64();
-      const name = `organized_${file.name}`;
-      setOutB64(outBytes); setOutName(name);
+      const outBytes = await out.save();
+      const name = `organized_${file.name.replace(/\.pdf$/i, '')}.pdf`;
+      const uri = await saveFile(outBytes, name);
+      setOutUri(uri); setOutName(name);
       setProgress(100); setStatus('সম্পন্ন!');
       setPhase('result');
     } catch (e: any) {
@@ -171,8 +174,8 @@ export default function OrganizeScreen() {
   };
 
   const startOver = () => {
-    setFile(null); setPdfB64(null); setOrder([]); setPosInputs([]);
-    setPageCount(0); setPhase('idle'); setProgress(0); setStatus(''); setError('');
+    setFile(null); setOrder([]); setPosInputs([]);
+    setPageCount(0); setPhase('idle'); setProgress(0); setStatus(''); setError(''); setOutUri(null);
   };
 
   return (
@@ -187,7 +190,7 @@ export default function OrganizeScreen() {
       {phase === 'processing' && <ProgressView progress={progress} statusText={status} label="পেজ সাজানো হচ্ছে..." accentColor={COLOR} />}
       {phase === 'result' && (
         <ResultView title="পেজ পুনর্বিন্যাস সম্পন্ন!" outputFileName={outName} onFileNameChange={setOutName}
-          onShare={() => saveAndShare(outB64, outName).catch(e => Alert.alert('ত্রুটি', e.message))}
+          onShare={onShare}
           onStartOver={startOver} onEditMore={handleEditMore} accentColor={COLOR} />
       )}
       {phase === 'error' && <ErrorView message={error} onRetry={process} onStartOver={startOver} />}
@@ -259,20 +262,9 @@ export default function OrganizeScreen() {
                         </View>
                       </GestureDetector>
 
-                      {pdfB64 ? (
-                        <PdfThumbnail
-                          pdfBase64={pdfB64}
-                          pageNum={pageIdx + 1}
-                          width={44}
-                          height={58}
-                          accentColor={COLOR}
-                          showPageNum={false}
-                        />
-                      ) : (
-                        <View style={[orgStyles.badge, { backgroundColor: COLOR + '18' }]}>
-                          <Text style={{ fontSize: 12, fontWeight: '800', color: COLOR }}>{pageIdx + 1}</Text>
-                        </View>
-                      )}
+                      <View style={[orgStyles.badge, { backgroundColor: COLOR + '18' }]}>
+                        <Text style={{ fontSize: 12, fontWeight: '800', color: COLOR }}>{pageIdx + 1}</Text>
+                      </View>
 
                       <Text style={{ flex: 1, fontSize: 14, color: colors.text, fontWeight: '600', marginLeft: 6 }}>পেজ {pageIdx + 1}</Text>
 
@@ -325,3 +317,4 @@ const orgStyles = StyleSheet.create({
   badge: { width: 44, height: 58, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
   posInput: { width: 44, height: 32, borderWidth: 1.5, borderRadius: 6, textAlign: 'center', fontSize: 13, fontWeight: '700' },
 });
+

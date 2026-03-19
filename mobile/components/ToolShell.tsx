@@ -4,7 +4,7 @@ import {
   ActivityIndicator, ScrollView, Alert,
 } from 'react-native';
 import * as Sharing from 'expo-sharing';
-import * as FileSystem from 'expo-file-system/legacy';
+import * as FileSystem from 'expo-file-system';
 import { useTheme } from '@/context/ThemeContext';
 import { useContinue } from '@/context/ContinueContext';
 
@@ -257,7 +257,7 @@ const fpStyles = StyleSheet.create({
   uploadBtnText: { color: '#fff', fontSize: 13, fontWeight: '700' },
 });
 
-export function SectionCard({ children, style, ...props }: { children?: React.ReactNode; style?: any; [key: string]: any }) {
+export function SectionCard({ children, style, ...props }: { children?: React.ReactNode; style?: any;[key: string]: any }) {
   const { colors } = useTheme();
   return (
     <View style={[scStyles.card, { backgroundColor: colors.card, borderColor: colors.cardBorder, shadowColor: colors.shadow }, style]} {...props}>
@@ -293,6 +293,7 @@ interface ChipButtonProps {
   color: string;
   onPress: () => void;
   disabled?: boolean;
+  key?: string | number;
 }
 
 export function ChipButton({ label, active, color, onPress, disabled = false }: ChipButtonProps) {
@@ -324,8 +325,8 @@ function custom_btoa(input: string): string {
   let str = input;
   let output = '';
   for (let block = 0, charCode, i = 0, map = chars;
-       str.charAt(i | 0) || (map = '=', i % 1);
-       output += map.charAt(63 & block >> 8 - i % 1 * 8)) {
+    str.charAt(i | 0) || (map = '=', i % 1);
+    output += map.charAt(63 & block >> 8 - i % 1 * 8)) {
     charCode = str.charCodeAt(i += 3 / 4);
     if (charCode > 0xFF) {
       throw new Error("'btoa' failed: The string to be encoded contains characters outside of the Latin1 range.");
@@ -335,49 +336,97 @@ function custom_btoa(input: string): string {
   return output;
 }
 
-export async function saveAndShare(base64: string, filename: string, mimeType = 'application/pdf'): Promise<void> {
+/**
+ * Unified file saving utility.
+ * @param data The file content, either a base64 string or Uint8Array.
+ * @param filename The name of the file to save.
+ * @param options Options to share the file after saving or specify mimeType.
+ * @returns The full path URI of the saved file.
+ */
+export async function saveFile(
+  data: string | Uint8Array,
+  filename: string,
+  options?: { share?: boolean; mimeType?: string }
+): Promise<string> {
   const dir = FileSystem.documentDirectory;
   if (!dir) throw new Error('Storage unavailable');
   const path = dir + filename;
+  
+  const base64 = typeof data === 'string' ? data : fromUint8Array(data);
   await FileSystem.writeAsStringAsync(path, base64, { encoding: FileSystem.EncodingType.Base64 });
-  await Sharing.shareAsync(path, { mimeType });
-}
-
-export async function saveBytesAndShare(bytes: Uint8Array, filename: string, mimeType = 'application/pdf'): Promise<void> {
-  const dir = FileSystem.documentDirectory;
-  if (!dir) throw new Error('Storage unavailable');
-  const path = dir + filename;
-  const base64 = fromUint8Array(bytes);
-  await FileSystem.writeAsStringAsync(path, base64, { encoding: FileSystem.EncodingType.Base64 });
-  await Sharing.shareAsync(path, { mimeType });
-}
-
-export async function saveToCache(base64: string, filename: string): Promise<string> {
-  const dir = FileSystem.documentDirectory;
-  if (!dir) throw new Error('Storage unavailable');
-  const path = dir + filename;
-  await FileSystem.writeAsStringAsync(path, base64, { encoding: FileSystem.EncodingType.Base64 });
+  
+  if (options?.share) {
+    await Sharing.shareAsync(path, { mimeType: options.mimeType || 'application/pdf' });
+  }
+  
   return path;
 }
 
 export function fromUint8Array(bytes: Uint8Array): string {
-  let binary = '';
   const len = bytes.byteLength;
-  for (let i = 0; i < len; i++) {
-    binary += String.fromCharCode(bytes[i]);
+  let str = '';
+  // Avoid OOM by processing in reasonably sized chunks (e.g. 64KB).
+  const CHUNK_SIZE = 65535;
+  for (let i = 0; i < len; i += CHUNK_SIZE) {
+    const chunkChars = [];
+    const end = Math.min(i + CHUNK_SIZE, len);
+    for (let j = i; j < end; j++) {
+      chunkChars.push(String.fromCharCode(bytes[j]));
+    }
+    str += chunkChars.join('');
   }
-  return custom_btoa(binary);
+  return custom_btoa(str);
+}
+
+const B64_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+const B64_LOOKUP = new Uint8Array(128);
+for (let i = 0; i < B64_CHARS.length; i++) {
+  B64_LOOKUP[B64_CHARS.charCodeAt(i)] = i;
+}
+
+/**
+ * Base64 স্ট্রিং → Uint8Array (atob ছাড়া, মধ্যবর্তী স্ট্রিং তৈরি হয় না)
+ */
+export function toUint8Array(base64: string): Uint8Array {
+  let len = base64.length;
+  while (len > 0 && base64[len - 1] === '=') len--;
+  const outputLen = (len * 3) >> 2;
+  const bytes = new Uint8Array(outputLen);
+  let j = 0;
+  for (let i = 0; i < len; i += 4) {
+    const a = B64_LOOKUP[base64.charCodeAt(i)];
+    const b = i + 1 < len ? B64_LOOKUP[base64.charCodeAt(i + 1)] : 0;
+    const c = i + 2 < len ? B64_LOOKUP[base64.charCodeAt(i + 2)] : 0;
+    const d = i + 3 < len ? B64_LOOKUP[base64.charCodeAt(i + 3)] : 0;
+    bytes[j++] = (a << 2) | (b >> 4);
+    if (j < outputLen) bytes[j++] = ((b & 0xF) << 4) | (c >> 2);
+    if (j < outputLen) bytes[j++] = ((c & 0x3) << 6) | d;
+  }
+  return bytes;
+}
+
+/**
+ * ফাইল থেকে সরাসরি Uint8Array পড়ে — pdf-lib তে পাস করার জন্য।
+ * Base64 স্ট্রিং রূপান্তরের পর GC দ্বারা মুক্ত হয়ে যায়, তাই peak memory কম থাকে।
+ */
+export async function readFileAsUint8Array(uri: string): Promise<Uint8Array> {
+  const base64 = await FileSystem.readAsStringAsync(uri, {
+    encoding: FileSystem.EncodingType.Base64,
+  });
+  return toUint8Array(base64);
 }
 
 export function usePreloadedFile(onFileLoaded: (uri: string, name: string) => void) {
   const { continueFile, clearContinueFile } = useContinue();
+  const hasRun = React.useRef(false);
   useEffect(() => {
-    if (continueFile) {
+    if (continueFile && !hasRun.current) {
+      hasRun.current = true;
       const { uri, name } = continueFile;
       clearContinueFile();
       onFileLoaded(uri, name);
     }
-  }, []);
+  }, [continueFile]);
 }
 
 export function useToolStyles() {
@@ -406,12 +455,4 @@ export function useToolStyles() {
   };
 }
 
-export const S = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#F8FAFC' },
-  content: { padding: 16, paddingBottom: 40 },
-  desc: { fontSize: 14, color: '#64748B', marginBottom: 4 },
-  label: { fontSize: 13, fontWeight: '700', color: '#475569', textTransform: 'uppercase', letterSpacing: 0.4, marginBottom: 8, marginTop: 4 },
-  actionBtn: { borderRadius: 12, paddingVertical: 16, alignItems: 'center', marginTop: 8 },
-  actionBtnText: { color: '#fff', fontSize: 16, fontWeight: '700' },
-  divider: { height: 1, backgroundColor: '#E2E8F0', marginVertical: 12 },
-});
+

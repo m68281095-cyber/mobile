@@ -1,13 +1,14 @@
 import { router } from 'expo-router';
 import React, { useRef, useState } from 'react';
-import { View, Text, TouchableOpacity, ScrollView, Alert, TextInput } from 'react-native';
+import { View, Text, TouchableOpacity, ScrollView, Alert, TextInput, StyleSheet } from 'react-native';
 import Slider from '@react-native-community/slider';
 import * as DocumentPicker from 'expo-document-picker';
-import * as FileSystem from 'expo-file-system/legacy';
+import * as Sharing from 'expo-sharing';
 import { PDFDocument, EncryptedPDFError } from 'pdf-lib';
 import {
-  ProgressView, ResultView, ErrorView, FilePicker, SectionCard, saveAndShare, saveToCache, S, usePreloadedFile,
+  ProgressView, ResultView, ErrorView, FilePicker, SectionCard, useToolStyles, usePreloadedFile, readFileAsUint8Array, saveFile, ToolState,
 } from '@/components/ToolShell';
+import { useTheme } from '@/context/ThemeContext';
 import PasswordModal from '@/components/PasswordModal';
 import { usePassword } from '@/context/PasswordContext';
 import { useContinue } from '@/context/ContinueContext';
@@ -71,7 +72,9 @@ function parsePageRange(str: string, max: number): number[] {
 export default function ResizeScreen() {
   const { getPassword, setPassword } = usePassword();
   const { setContinueFile } = useContinue();
+  const { colors } = useTheme();
   const countPages = usePdfjsPageCount();
+  const ts = useToolStyles();
 
   const [file, setFile] = useState<{ name: string; uri: string; pageCount?: number } | null>(null);
   const [tab, setTab] = useState<ResizeTab>('pagesize');
@@ -81,11 +84,11 @@ export default function ResizeScreen() {
   const [vAlign, setVAlign] = useState<VAlign>('middle');
   const [contentScale, setContentScale] = useState(100);
   const [pageRange, setPageRange] = useState('');
-  const [phase, setPhase] = useState<'idle' | 'processing' | 'result' | 'error'>('idle');
+  const [phase, setPhase] = useState<ToolState>('idle');
   const [progress, setProgress] = useState(0);
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
-  const [outB64, setOutB64] = useState('');
+  const [outUri, setOutUri] = useState<string | null>(null);
   const [outName, setOutName] = useState('');
 
   const [showPasswordModal, setShowPasswordModal] = useState(false);
@@ -93,18 +96,10 @@ export default function ResizeScreen() {
   const pendingUri = useRef<string | null>(null);
   const pendingName = useRef<string | null>(null);
 
-  const handleEditMore = async () => {
-    try {
-      const path = await saveToCache(outB64, outName);
-      setContinueFile({ name: outName, uri: path });
-      router.push('/');
-    } catch (e: any) { Alert.alert('ত্রুটি', e.message); }
-  };
-
   const loadPdfFile = async (uri: string, name: string) => {
     let pageCount: number | undefined;
     try {
-      const bytes = await FileSystem.readAsStringAsync(uri, { encoding: FileSystem.EncodingType.Base64 });
+      const bytes = await readFileAsUint8Array(uri);
       const password = getPassword(name);
       pageCount = await countPages(bytes, password);
     } catch (e: any) {
@@ -120,7 +115,7 @@ export default function ResizeScreen() {
     setPhase('idle');
   };
 
-  usePreloadedFile((uri, name) => loadPdfFile(uri, name));
+  usePreloadedFile(loadPdfFile);
 
   const pickFile = async () => {
     const r = await DocumentPicker.getDocumentAsync({ type: 'application/pdf', copyToCacheDirectory: true });
@@ -135,7 +130,7 @@ export default function ResizeScreen() {
     const name = pendingName.current;
     if (!uri || !name) return;
     try {
-      const bytes = await FileSystem.readAsStringAsync(uri, { encoding: FileSystem.EncodingType.Base64 });
+      const bytes = await readFileAsUint8Array(uri);
       const pageCount = await countPages(bytes, pwd);
       setPassword(name, pwd);
       setFile({ name, uri, pageCount });
@@ -165,8 +160,9 @@ export default function ResizeScreen() {
     setPhase('processing'); setProgress(5); setStatus('PDF লোড হচ্ছে...');
     try {
       await new Promise(r => setTimeout(r, 0));
-      const bytes = await FileSystem.readAsStringAsync(file.uri, { encoding: FileSystem.EncodingType.Base64 });
-      const src = await PDFDocument.load(bytes);
+      const bytes = await readFileAsUint8Array(file.uri);
+      const password = getPassword(file.name);
+      const src = await PDFDocument.load(bytes, (password ? { password } : {}) as any);
       const out = await PDFDocument.create();
       const srcPages = src.getPages();
       const n = srcPages.length;
@@ -193,6 +189,10 @@ export default function ResizeScreen() {
             }
             const { x, y } = computeXY(drawW, drawH, size.w, size.h);
             newPage.drawPage(emb, { x, y, width: drawW, height: drawH });
+          } else {
+            const [emb] = await out.embedPages([srcPages[i]]);
+            const { x, y } = computeXY(emb.width, emb.height, size.w, size.h);
+            newPage.drawPage(emb, { x, y, width: emb.width, height: emb.height });
           }
         } else {
           const copied = await out.copyPages(src, [i]);
@@ -204,12 +204,14 @@ export default function ResizeScreen() {
       }
 
       setProgress(90); setStatus('সেভ হচ্ছে...'); await new Promise(r => setTimeout(r, 0));
-      const outBytes = await out.saveAsBase64();
+      const outBytes = await out.save();
       const name = `resized_${size.key}_${file.name}`;
-      setOutB64(outBytes); setOutName(name);
+      const uri = await saveFile(outBytes, name);
+      setOutUri(uri); setOutName(name);
       setProgress(100); setStatus('সম্পন্ন!');
       setPhase('result');
     } catch (e: any) {
+      console.warn(e);
       setError(e.message || 'Resize করতে সমস্যা হয়েছে');
       setPhase('error');
     }
@@ -220,8 +222,9 @@ export default function ResizeScreen() {
     setPhase('processing'); setProgress(5); setStatus('PDF লোড হচ্ছে...');
     try {
       await new Promise(r => setTimeout(r, 0));
-      const bytes = await FileSystem.readAsStringAsync(file.uri, { encoding: FileSystem.EncodingType.Base64 });
-      const src = await PDFDocument.load(bytes);
+      const bytes = await readFileAsUint8Array(file.uri);
+      const password = getPassword(file.name);
+      const src = await PDFDocument.load(bytes, (password ? { password } : {}) as any);
       const out = await PDFDocument.create();
       const srcPages = src.getPages();
       const n = srcPages.length;
@@ -250,19 +253,34 @@ export default function ResizeScreen() {
       }
 
       setProgress(90); setStatus('সেভ হচ্ছে...'); await new Promise(r => setTimeout(r, 0));
-      const outBytes = await out.saveAsBase64();
+      const outBytes = await out.save();
       const name = `scaled_${contentScale}pct_${file.name}`;
-      setOutB64(outBytes); setOutName(name);
+      const uri = await saveFile(outBytes, name);
+      setOutUri(uri); setOutName(name);
       setProgress(100); setStatus('সম্পন্ন!');
       setPhase('result');
     } catch (e: any) {
+      console.warn(e);
       setError(e.message || 'Scale করতে সমস্যা হয়েছে');
       setPhase('error');
     }
   };
 
+  const handleEditMore = async () => {
+    if (outUri) {
+      setContinueFile({ name: outName, uri: outUri });
+      router.push('/');
+    }
+  };
+
+  const onShare = async () => {
+    if (outUri) {
+      await Sharing.shareAsync(outUri, { mimeType: 'application/pdf' });
+    }
+  };
+
   const process = () => tab === 'scalepct' ? processContentScale() : processPageSize();
-  const startOver = () => { setFile(null); setPhase('idle'); setProgress(0); setStatus(''); setError(''); };
+  const startOver = () => { setFile(null); setPhase('idle'); setProgress(0); setStatus(''); setError(''); setOutUri(null); };
 
   const scaleLabel = contentScale > 150 ? 'অনেক বড়' : contentScale > 110 ? 'বড়' : contentScale === 100 ? 'মূল সাইজ' : contentScale > 70 ? 'ছোট' : 'অনেক ছোট';
   const resultSubtitle = tab === 'scalepct'
@@ -270,81 +288,88 @@ export default function ResizeScreen() {
     : `${size.label} ${size.sub} (${size.w}×${size.h} pt)`;
 
   return (
-    <ScrollView style={S.container} contentContainerStyle={S.content}>
+    <ScrollView style={ts.container} contentContainerStyle={ts.content}>
+      <PasswordModal
+        visible={showPasswordModal}
+        fileName={pendingName.current || file?.name || ''}
+        onSubmit={handlePasswordSubmit}
+        onCancel={() => { setShowPasswordModal(false); setPasswordError(''); }}
+        error={passwordError}
+      />
       {phase === 'processing' && <ProgressView progress={progress} statusText={status} label="পেজ রিসাইজ হচ্ছে..." accentColor={COLOR} />}
       {phase === 'result' && (
         <ResultView title="Resize সম্পন্ন!" subtitle={resultSubtitle} outputFileName={outName} onFileNameChange={setOutName}
-          onShare={() => saveAndShare(outB64, outName).catch(e => Alert.alert('ত্রুটি', e.message))}
+          onShare={onShare}
           onStartOver={startOver} onEditMore={handleEditMore} accentColor={COLOR} />
       )}
       {phase === 'error' && <ErrorView message={error} onRetry={process} onStartOver={startOver} />}
 
       {phase === 'idle' && (
         <>
-          <Text style={S.desc}>PDF-এর পেজকে নির্দিষ্ট সাইজে রিসাইজ বা স্কেল করুন</Text>
+          <Text style={ts.desc}>PDF-এর পেজকে নির্দিষ্ট সাইজে রিসাইজ বা স্কেল করুন</Text>
           <FilePicker onPick={pickFile} color={COLOR}
             fileName={file ? `${file.name}${file.pageCount ? ` (${file.pageCount} পেজ)` : ''}` : undefined} />
 
           {/* Approach Tabs */}
-          <View style={{ flexDirection: 'row', backgroundColor: '#F1F5F9', borderRadius: 12, padding: 4, marginBottom: 12 }}>
+          <View style={{ flexDirection: 'row', backgroundColor: colors.sectionHeader, borderRadius: 12, padding: 4, marginBottom: 12 }}>
             <TouchableOpacity
               onPress={() => setTab('pagesize')}
               style={{ flex: 1, paddingVertical: 9, borderRadius: 9, alignItems: 'center',
-                backgroundColor: tab === 'pagesize' ? '#fff' : 'transparent',
+                backgroundColor: tab === 'pagesize' ? colors.card : 'transparent',
                 elevation: tab === 'pagesize' ? 2 : 0 }}
               activeOpacity={0.7}
             >
-              <Text style={{ fontSize: 12, fontWeight: '700', color: tab === 'pagesize' ? COLOR : '#64748B' }}>📄 পেজ সাইজ</Text>
-              <Text style={{ fontSize: 10, color: tab === 'pagesize' ? COLOR + 'AA' : '#94A3B8' }}>A4, Letter, A5...</Text>
+              <Text style={{ fontSize: 12, fontWeight: '700', color: tab === 'pagesize' ? COLOR : colors.textSub }}>📄 পেজ সাইজ</Text>
+              <Text style={{ fontSize: 10, color: tab === 'pagesize' ? COLOR + 'AA' : colors.textMuted }}>A4, Letter, A5...</Text>
             </TouchableOpacity>
             <TouchableOpacity
               onPress={() => setTab('scalepct')}
               style={{ flex: 1, paddingVertical: 9, borderRadius: 9, alignItems: 'center',
-                backgroundColor: tab === 'scalepct' ? '#fff' : 'transparent',
+                backgroundColor: tab === 'scalepct' ? colors.card : 'transparent',
                 elevation: tab === 'scalepct' ? 2 : 0 }}
               activeOpacity={0.7}
             >
-              <Text style={{ fontSize: 12, fontWeight: '700', color: tab === 'scalepct' ? COLOR : '#64748B' }}>📐 কন্টেন্ট %</Text>
-              <Text style={{ fontSize: 10, color: tab === 'scalepct' ? COLOR + 'AA' : '#94A3B8' }}>10–200% স্কেল</Text>
+              <Text style={{ fontSize: 12, fontWeight: '700', color: tab === 'scalepct' ? COLOR : colors.textSub }}>📐 কন্টেন্ট %</Text>
+              <Text style={{ fontSize: 10, color: tab === 'scalepct' ? COLOR + 'AA' : colors.textMuted }}>10–200% স্কেল</Text>
             </TouchableOpacity>
           </View>
 
           {tab === 'pagesize' && (
             <>
               <SectionCard>
-                <Text style={S.label}>পেজ সাইজ</Text>
+                <Text style={ts.label}>পেজ সাইজ</Text>
                 <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
                   {PAGE_SIZES.map(ps => (
                     <TouchableOpacity
                       key={ps.key}
                       onPress={() => setSize(ps)}
                       style={{ paddingHorizontal: 14, paddingVertical: 10, borderRadius: 10, borderWidth: 1.5,
-                        borderColor: size.key === ps.key ? COLOR : '#E2E8F0',
-                        backgroundColor: size.key === ps.key ? COLOR + '14' : '#F8FAFC', alignItems: 'center', minWidth: 70 }}
+                        borderColor: size.key === ps.key ? COLOR : colors.cardBorder,
+                        backgroundColor: size.key === ps.key ? COLOR + '14' : colors.bg, alignItems: 'center', minWidth: 70 }}
                       activeOpacity={0.7}
                     >
-                      <Text style={{ fontSize: 14, fontWeight: '800', color: size.key === ps.key ? COLOR : '#334155' }}>{ps.label}</Text>
-                      <Text style={{ fontSize: 11, color: size.key === ps.key ? COLOR + 'AA' : '#94A3B8' }}>{ps.sub}</Text>
-                      <Text style={{ fontSize: 10, color: '#CBD5E1', marginTop: 1 }}>{ps.w}×{ps.h}</Text>
+                      <Text style={{ fontSize: 14, fontWeight: '800', color: size.key === ps.key ? COLOR : colors.text }}>{ps.label}</Text>
+                      <Text style={{ fontSize: 11, color: size.key === ps.key ? COLOR + 'AA' : colors.textMuted }}>{ps.sub}</Text>
+                      <Text style={{ fontSize: 10, color: colors.textMuted, marginTop: 1 }}>{ps.w}×{ps.h}</Text>
                     </TouchableOpacity>
                   ))}
                 </View>
               </SectionCard>
 
               <SectionCard>
-                <Text style={S.label}>কন্টেন্ট স্কেলিং</Text>
+                <Text style={ts.label}>কন্টেন্ট স্কেলিং</Text>
                 {SCALE_MODES.map(sm => (
                   <TouchableOpacity
                     key={sm.key}
                     onPress={() => setScaleMode(sm.key)}
                     style={{ flexDirection: 'row', alignItems: 'center', padding: 10, borderRadius: 8, borderWidth: 1.5,
-                      borderColor: scaleMode === sm.key ? COLOR : '#E2E8F0',
-                      backgroundColor: scaleMode === sm.key ? COLOR + '10' : '#F8FAFC', marginBottom: 6 }}
+                      borderColor: scaleMode === sm.key ? COLOR : colors.cardBorder,
+                      backgroundColor: scaleMode === sm.key ? COLOR + '10' : colors.bg, marginBottom: 6 }}
                     activeOpacity={0.7}
                   >
                     <View style={{ flex: 1 }}>
-                      <Text style={{ fontSize: 13, fontWeight: '700', color: scaleMode === sm.key ? COLOR : '#334155' }}>{sm.label}</Text>
-                      <Text style={{ fontSize: 11, color: '#94A3B8' }}>{sm.desc}</Text>
+                      <Text style={{ fontSize: 13, fontWeight: '700', color: scaleMode === sm.key ? COLOR : colors.text }}>{sm.label}</Text>
+                      <Text style={{ fontSize: 11, color: colors.textMuted }}>{sm.desc}</Text>
                     </View>
                     {scaleMode === sm.key && <Text style={{ color: COLOR }}>✓</Text>}
                   </TouchableOpacity>
@@ -353,15 +378,15 @@ export default function ResizeScreen() {
 
               {scaleMode !== 'none' && (
                 <SectionCard>
-                  <Text style={S.label}>কন্টেন্ট অ্যালাইনমেন্ট</Text>
+                  <Text style={ts.label}>কন্টেন্ট অ্যালাইনমেন্ট</Text>
                   <View style={{ flexDirection: 'row', gap: 8, marginBottom: 10 }}>
                     {H_ALIGNS.map(a => (
                       <TouchableOpacity key={a.key} onPress={() => setHAlign(a.key)}
                         style={{ flex: 1, paddingVertical: 8, borderRadius: 8, borderWidth: 1.5,
-                          borderColor: hAlign === a.key ? COLOR : '#E2E8F0',
-                          backgroundColor: hAlign === a.key ? COLOR + '14' : '#F8FAFC', alignItems: 'center' }}>
+                          borderColor: hAlign === a.key ? COLOR : colors.cardBorder,
+                          backgroundColor: hAlign === a.key ? COLOR + '14' : colors.bg, alignItems: 'center' }}>
                         <Text style={{ fontSize: 16 }}>{a.icon}</Text>
-                        <Text style={{ fontSize: 11, fontWeight: '700', color: hAlign === a.key ? COLOR : '#64748B', marginTop: 2 }}>{a.label}</Text>
+                        <Text style={{ fontSize: 11, fontWeight: '700', color: hAlign === a.key ? COLOR : colors.textSub, marginTop: 2 }}>{a.label}</Text>
                       </TouchableOpacity>
                     ))}
                   </View>
@@ -369,10 +394,10 @@ export default function ResizeScreen() {
                     {V_ALIGNS.map(a => (
                       <TouchableOpacity key={a.key} onPress={() => setVAlign(a.key)}
                         style={{ flex: 1, paddingVertical: 8, borderRadius: 8, borderWidth: 1.5,
-                          borderColor: vAlign === a.key ? COLOR : '#E2E8F0',
-                          backgroundColor: vAlign === a.key ? COLOR + '14' : '#F8FAFC', alignItems: 'center' }}>
+                          borderColor: vAlign === a.key ? COLOR : colors.cardBorder,
+                          backgroundColor: vAlign === a.key ? COLOR + '14' : colors.bg, alignItems: 'center' }}>
                         <Text style={{ fontSize: 16 }}>{a.icon}</Text>
-                        <Text style={{ fontSize: 11, fontWeight: '700', color: vAlign === a.key ? COLOR : '#64748B', marginTop: 2 }}>{a.label}</Text>
+                        <Text style={{ fontSize: 11, fontWeight: '700', color: vAlign === a.key ? COLOR : colors.textSub, marginTop: 2 }}>{a.label}</Text>
                       </TouchableOpacity>
                     ))}
                   </View>
@@ -383,11 +408,11 @@ export default function ResizeScreen() {
 
           {tab === 'scalepct' && (
             <SectionCard>
-              <Text style={S.label}>কন্টেন্ট স্কেল %</Text>
+              <Text style={ts.label}>কন্টেন্ট স্কেল %</Text>
               <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
                 <View>
-                  <Text style={{ fontSize: 14, fontWeight: '700', color: '#334155' }}>পেজের আকার পরিবর্তন</Text>
-                  <Text style={{ fontSize: 12, color: '#94A3B8' }}>কন্টেন্ট সহ পেজ সাইজ স্কেল হবে</Text>
+                  <Text style={{ fontSize: 14, fontWeight: '700', color: colors.text }}>পেজের আকার পরিবর্তন</Text>
+                  <Text style={{ fontSize: 12, color: colors.textMuted }}>কন্টেন্ট সহ পেজ সাইজ স্কেল হবে</Text>
                 </View>
                 <View style={{ alignItems: 'center', backgroundColor: COLOR + '15', borderRadius: 10, paddingHorizontal: 12, paddingVertical: 6 }}>
                   <Text style={{ fontSize: 22, fontWeight: '800', color: COLOR }}>{contentScale}%</Text>
@@ -395,8 +420,8 @@ export default function ResizeScreen() {
                 </View>
               </View>
               <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 2 }}>
-                <Text style={{ fontSize: 10, color: '#94A3B8' }}>10%</Text>
-                <Text style={{ fontSize: 10, color: '#94A3B8' }}>200%</Text>
+                <Text style={{ fontSize: 10, color: colors.textMuted }}>10%</Text>
+                <Text style={{ fontSize: 10, color: colors.textMuted }}>200%</Text>
               </View>
               <Slider
                 minimumValue={10}
@@ -405,22 +430,22 @@ export default function ResizeScreen() {
                 value={contentScale}
                 onValueChange={(v) => setContentScale(Math.round(v))}
                 minimumTrackTintColor={COLOR}
-                maximumTrackTintColor="#E2E8F0"
+                maximumTrackTintColor={colors.cardBorder}
                 thumbTintColor={COLOR}
               />
               <View style={{ flexDirection: 'row', marginTop: 8, gap: 6 }}>
                 {[25, 50, 75, 100, 125, 150, 200].map(v => (
                   <TouchableOpacity key={v} onPress={() => setContentScale(v)}
                     style={{ flex: 1, paddingVertical: 5, borderRadius: 6, borderWidth: 1,
-                      borderColor: contentScale === v ? COLOR : '#E2E8F0',
-                      backgroundColor: contentScale === v ? COLOR + '15' : '#F8FAFC', alignItems: 'center' }}>
-                    <Text style={{ fontSize: 9, fontWeight: '700', color: contentScale === v ? COLOR : '#94A3B8' }}>{v}</Text>
+                      borderColor: contentScale === v ? COLOR : colors.cardBorder,
+                      backgroundColor: contentScale === v ? COLOR + '15' : colors.bg, alignItems: 'center' }}>
+                    <Text style={{ fontSize: 9, fontWeight: '700', color: contentScale === v ? COLOR : colors.textMuted }}>{v}</Text>
                   </TouchableOpacity>
                 ))}
               </View>
               {contentScale !== 100 && (
-                <View style={{ marginTop: 10, backgroundColor: contentScale < 100 ? '#FFF7ED' : '#F0FDF4', borderRadius: 8, padding: 10 }}>
-                  <Text style={{ fontSize: 12, color: contentScale < 100 ? '#C2410C' : '#16A34A', fontWeight: '600' }}>
+                <View style={{ marginTop: 10, backgroundColor: contentScale < 100 ? colors.dangerBg : '#F0FDF4', borderRadius: 8, padding: 10 }}>
+                  <Text style={{ fontSize: 12, color: contentScale < 100 ? COLOR : '#16A34A', fontWeight: '600' }}>
                     {contentScale < 100
                       ? `পেজ সাইজ কমবে → ফাইল সাইজও কমতে পারে (compression প্রভাব)`
                       : `পেজ সাইজ বাড়বে → উচ্চ রেজোলিউশন আউটপুট`
@@ -432,17 +457,17 @@ export default function ResizeScreen() {
           )}
 
           <SectionCard>
-            <Text style={S.label}>পেজ রেঞ্জ (ঐচ্ছিক)</Text>
-            <Text style={{ fontSize: 12, color: '#94A3B8', marginBottom: 8 }}>
+            <Text style={ts.label}>পেজ রেঞ্জ (ঐচ্ছিক)</Text>
+            <Text style={{ fontSize: 12, color: colors.textMuted, marginBottom: 8 }}>
               ফাঁকা রাখলে সব পেজ রিসাইজ হবে। উদাহরণ: 1-3, 5, 8-10
             </Text>
             <TextInput
-              style={{ borderWidth: 1, borderColor: '#CBD5E1', borderRadius: 8, paddingHorizontal: 12,
-                paddingVertical: 10, fontSize: 14, color: '#1E293B', backgroundColor: '#FAFAFA' }}
+              style={{ borderWidth: 1, borderColor: colors.inputBorder, borderRadius: 8, paddingHorizontal: 12,
+                paddingVertical: 10, fontSize: 14, color: colors.text, backgroundColor: colors.input }}
               value={pageRange}
               onChangeText={setPageRange}
               placeholder={file?.pageCount ? `1-${file.pageCount} (সব পেজ)` : 'যেমন: 1-3, 5, 8-10'}
-              placeholderTextColor="#94A3B8"
+              placeholderTextColor={colors.textMuted}
             />
             {file?.pageCount && pageRange.trim() && (() => {
               const pages = parsePageRange(pageRange, file.pageCount!);
@@ -455,8 +480,8 @@ export default function ResizeScreen() {
           </SectionCard>
 
           {file && (
-            <TouchableOpacity style={[S.actionBtn, { backgroundColor: COLOR }]} onPress={process}>
-              <Text style={S.actionBtnText}>
+            <TouchableOpacity style={[ts.actionBtn, { backgroundColor: COLOR }]} onPress={process}>
+              <Text style={ts.actionBtnText}>
                 {tab === 'scalepct' ? `${contentScale}% স্কেল করে Save করুন` : 'Resize ও Save করুন'}
               </Text>
             </TouchableOpacity>
@@ -466,3 +491,6 @@ export default function ResizeScreen() {
     </ScrollView>
   );
 }
+
+const resStyles = StyleSheet.create({});
+

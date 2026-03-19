@@ -1,11 +1,14 @@
 import { router } from 'expo-router';
 import React, { useRef, useState } from 'react';
-import { View, Text, TouchableOpacity, ScrollView, Alert, TextInput } from 'react-native';
+import { View, Text, TouchableOpacity, ScrollView, Alert, TextInput, StyleSheet } from 'react-native';
 import Slider from '@react-native-community/slider';
 import * as DocumentPicker from 'expo-document-picker';
-import * as FileSystem from 'expo-file-system/legacy';
+import * as Sharing from 'expo-sharing';
 import { PDFDocument, rgb, EncryptedPDFError } from 'pdf-lib';
-import { ProgressView, ResultView, ErrorView, FilePicker, SectionCard, saveAndShare, saveToCache, S, usePreloadedFile } from '@/components/ToolShell';
+import {
+  ProgressView, ResultView, ErrorView, FilePicker, SectionCard, useToolStyles, usePreloadedFile, readFileAsUint8Array, saveFile, ToolState,
+} from '@/components/ToolShell';
+import { useTheme } from '@/context/ThemeContext';
 import PasswordModal from '@/components/PasswordModal';
 import { usePassword } from '@/context/PasswordContext';
 import { useContinue } from '@/context/ContinueContext';
@@ -32,7 +35,9 @@ const MODES: { key: WhitenMode; label: string; icon: string; desc: string }[] = 
 export default function WhitenerScreen() {
   const { getPassword, setPassword } = usePassword();
   const { setContinueFile } = useContinue();
+  const { colors } = useTheme();
   const countPages = usePdfjsPageCount();
+  const ts = useToolStyles();
 
   const [file, setFile] = useState<{ name: string; uri: string } | null>(null);
   const [appMode, setAppMode] = useState<AppMode>('offline');
@@ -40,24 +45,16 @@ export default function WhitenerScreen() {
   const [mode, setMode] = useState<WhitenMode>('standard');
   const [apiKey, setApiKey] = useState('');
   const [showApiKey, setShowApiKey] = useState(false);
-  const [phase, setPhase] = useState<'idle' | 'processing' | 'result' | 'error'>('idle');
+  const [phase, setPhase] = useState<ToolState>('idle');
   const [progress, setProgress] = useState(0);
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
-  const [outB64, setOutB64] = useState('');
+  const [outUri, setOutUri] = useState<string | null>(null);
   const [outName, setOutName] = useState('');
   const [aiRecommendation, setAiRecommendation] = useState<{ opacity: number; mode: WhitenMode } | null>(null);
 
   const [showPasswordModal, setShowPasswordModal] = useState(false);
   const [passwordError, setPasswordError] = useState('');
-
-  const handleEditMore = async () => {
-    try {
-      const path = await saveToCache(outB64, outName);
-      setContinueFile({ name: outName, uri: path });
-      router.push('/');
-    } catch (e: any) { Alert.alert('ত্রুটি', e.message); }
-  };
   const pendingUri = useRef<string | null>(null);
   const pendingName = useRef<string | null>(null);
 
@@ -66,9 +63,10 @@ export default function WhitenerScreen() {
     setPhase('idle');
     setAiRecommendation(null);
     try {
-      const bytes = await FileSystem.readAsStringAsync(uri, { encoding: FileSystem.EncodingType.Base64 });
+      const bytes = await readFileAsUint8Array(uri);
+      const b64 = await convertUint8ArrayToBase64(bytes);
       const password = getPassword(name);
-      await countPages(bytes, password);
+      await countPages(b64, password);
     } catch (e: any) {
       const emsg = (e?.message || '').toLowerCase();
       if (emsg.includes('password') || emsg.includes('encrypt')) {
@@ -92,8 +90,9 @@ export default function WhitenerScreen() {
     const name = pendingName.current;
     if (!uri || !name) return;
     try {
-      const bytes = await FileSystem.readAsStringAsync(uri, { encoding: FileSystem.EncodingType.Base64 });
-      await countPages(bytes, pwd);
+      const bytes = await readFileAsUint8Array(uri);
+      const b64 = await convertUint8ArrayToBase64(bytes);
+      await countPages(b64, pwd);
       setPassword(name, pwd);
       setShowPasswordModal(false);
       setPasswordError('');
@@ -109,8 +108,9 @@ export default function WhitenerScreen() {
     setPhase('processing'); setProgress(5); setStatus('PDF লোড হচ্ছে...');
     try {
       await new Promise(r => setTimeout(r, 0));
-      const bytes = await FileSystem.readAsStringAsync(file.uri, { encoding: FileSystem.EncodingType.Base64 });
-      const doc = await PDFDocument.load(bytes);
+      const bytes = await readFileAsUint8Array(file.uri);
+      const password = getPassword(file.name);
+      const doc = await PDFDocument.load(bytes, (password ? { password } : {}) as any);
       const pages = doc.getPages();
       const total = pages.length;
       const effectiveOpacity = aiRecommendation ? aiRecommendation.opacity : opacity;
@@ -124,14 +124,19 @@ export default function WhitenerScreen() {
         }
         setProgress(10 + Math.round(((i + 1) / total) * 80));
         setStatus(`পেজ ${i + 1}/${total} হোয়াইটেন হচ্ছে`);
-        await new Promise(r => setTimeout(r, 0));
+        if (i % 5 === 0) await new Promise(r => setTimeout(r, 0));
       }
       setStatus('সেভ হচ্ছে...'); await new Promise(r => setTimeout(r, 0));
-      const out = await doc.saveAsBase64();
+      const outBytes = await doc.save();
       const suffix = aiRecommendation ? '_ai_whitened' : '_whitened';
       const name = `${file.name.replace(/\.pdf$/i, '')}${suffix}.pdf`;
-      setOutB64(out); setOutName(name); setProgress(100); setPhase('result');
-    } catch (e: any) { setError(e.message || 'Whiten করতে সমস্যা হয়েছে'); setPhase('error'); }
+      const uri = await saveFile(outBytes, name);
+      setOutUri(uri); setOutName(name); setProgress(100); setPhase('result');
+    } catch (e: any) { 
+        console.warn(e);
+        setError(e.message || 'Whiten করতে সমস্যা হয়েছে'); 
+        setPhase('error'); 
+    }
   };
 
   const processWithGemini = async () => {
@@ -143,11 +148,12 @@ export default function WhitenerScreen() {
     setPhase('processing'); setProgress(5); setStatus('Gemini AI-এ সংযোগ হচ্ছে...');
     try {
       await new Promise(r => setTimeout(r, 0));
-      const bytes = await FileSystem.readAsStringAsync(file.uri, { encoding: FileSystem.EncodingType.Base64 });
+      const bytes = await readFileAsUint8Array(file.uri);
       setProgress(20); setStatus('PDF বিশ্লেষণ হচ্ছে...');
       await new Promise(r => setTimeout(r, 0));
 
-      const doc = await PDFDocument.load(bytes);
+      const password = getPassword(file.name);
+      const doc = await PDFDocument.load(bytes, (password ? { password } : {}) as any);
       const pageCount = doc.getPageCount();
       const firstPage = doc.getPage(0);
       const { width, height } = firstPage.getSize();
@@ -208,27 +214,51 @@ mode: standard = একটি স্তর, aggressive = দুটি স্ত�
         }
         setProgress(55 + Math.round(((i + 1) / total) * 35));
         setStatus(`AI প্যারামিটারে পেজ ${i + 1}/${total} হোয়াইটেন হচ্ছে`);
-        await new Promise(r => setTimeout(r, 0));
+        if (i % 5 === 0) await new Promise(r => setTimeout(r, 0));
       }
 
       setStatus('সেভ হচ্ছে...'); await new Promise(r => setTimeout(r, 0));
-      const out = await doc.saveAsBase64();
+      const outBytes = await doc.save();
       const name = `${file.name.replace(/\.pdf$/i, '')}_ai_whitened.pdf`;
-      setOutB64(out); setOutName(name); setProgress(100); setPhase('result');
+      const uri = await saveFile(outBytes, name);
+      setOutUri(uri); setOutName(name); setProgress(100); setPhase('result');
     } catch (e: any) {
+      console.warn(e);
       setError(e.message || 'AI Whiten করতে সমস্যা হয়েছে');
       setPhase('error');
     }
   };
 
   const startProcess = () => appMode === 'ai' ? processWithGemini() : processOffline();
-  const startOver = () => { setFile(null); setPhase('idle'); setProgress(0); setStatus(''); setError(''); setAiRecommendation(null); };
+  const startOver = () => { setFile(null); setPhase('idle'); setProgress(0); setStatus(''); setError(''); setAiRecommendation(null); setOutUri(null); };
+
+  const handleEditMore = async () => {
+    if (outUri) {
+      setContinueFile({ name: outName, uri: outUri });
+      router.push('/');
+    }
+  };
+
+  const onShare = async () => {
+    if (outUri) {
+      await Sharing.shareAsync(outUri, { mimeType: 'application/pdf' });
+    }
+  };
 
   const activePreset = PRESETS.find(p => Math.abs(p.value - opacity) < 0.01);
   const accentColor = appMode === 'ai' ? AI_COLOR : COLOR;
 
+  const s = styles(colors);
+
   return (
-    <ScrollView style={S.container} contentContainerStyle={S.content}>
+    <ScrollView style={ts.container} contentContainerStyle={ts.content}>
+      <PasswordModal
+        visible={showPasswordModal}
+        fileName={pendingName.current || file?.name || ''}
+        onSubmit={handlePasswordSubmit}
+        onCancel={() => { setShowPasswordModal(false); setPasswordError(''); }}
+        error={passwordError}
+      />
       {phase === 'processing' && (
         <ProgressView progress={progress} statusText={status}
           label={appMode === 'ai' ? 'AI দিয়ে হোয়াইটেন হচ্ছে...' : 'পেজ হোয়াইটেন হচ্ছে...'}
@@ -236,10 +266,10 @@ mode: standard = একটি স্তর, aggressive = দুটি স্ত�
       )}
       {phase === 'result' && (
         <ResultView title="Whiten সম্পন্ন!" outputFileName={outName} onFileNameChange={setOutName}
-          onShare={() => saveAndShare(outB64, outName).catch(e => Alert.alert('ত্রুটি', e.message))}
+          onShare={onShare}
           onStartOver={startOver} onEditMore={handleEditMore} accentColor={accentColor}
           extraInfo={aiRecommendation ? (
-            <View style={{ backgroundColor: '#EEF2FF', borderRadius: 10, padding: 10, marginBottom: 12, borderWidth: 1, borderColor: '#C7D2FE' }}>
+            <View style={{ backgroundColor: AI_COLOR + '14', borderRadius: 10, padding: 10, marginBottom: 12, borderWidth: 1, borderColor: AI_COLOR + '40' }}>
               <Text style={{ color: AI_COLOR, fontSize: 12, fontWeight: '700' }}>
                 🤖 AI সুপারিশ ব্যবহার হয়েছে: opacity={Math.round(aiRecommendation.opacity * 100)}%, mode={aiRecommendation.mode}
               </Text>
@@ -251,30 +281,30 @@ mode: standard = একটি স্তর, aggressive = দুটি স্ত�
 
       {phase === 'idle' && (
         <>
-          <Text style={S.desc}>স্ক্যান করা PDF-এর পটভূমি হালকা করুন — হলুদ ও ধূসরভাব দূর করুন</Text>
+          <Text style={ts.desc}>স্ক্যান করা PDF-এর পটভূমি হালকা করুন — হলুদ ও ধূসরভাব দূর করুন</Text>
           <FilePicker onPick={pickFile} color={accentColor} fileName={file?.name} />
 
           {/* App Mode Tabs */}
-          <View style={{ flexDirection: 'row', backgroundColor: '#F1F5F9', borderRadius: 12, padding: 4, marginBottom: 12 }}>
+          <View style={{ flexDirection: 'row', backgroundColor: colors.bgAlt || '#F1F5F9', borderRadius: 12, padding: 4, marginBottom: 12 }}>
             <TouchableOpacity
               onPress={() => setAppMode('offline')}
               style={{ flex: 1, paddingVertical: 9, borderRadius: 9, alignItems: 'center',
-                backgroundColor: appMode === 'offline' ? '#fff' : 'transparent',
+                backgroundColor: appMode === 'offline' ? colors.card : 'transparent',
                 elevation: appMode === 'offline' ? 2 : 0 }}
               activeOpacity={0.7}
             >
-              <Text style={{ fontSize: 12, fontWeight: '700', color: appMode === 'offline' ? COLOR : '#64748B' }}>⚡ অফলাইন</Text>
-              <Text style={{ fontSize: 10, color: appMode === 'offline' ? COLOR + 'AA' : '#94A3B8' }}>দ্রুত, অফলাইন</Text>
+              <Text style={{ fontSize: 12, fontWeight: '700', color: appMode === 'offline' ? COLOR : colors.textSub }}>⚡ অফলাইন</Text>
+              <Text style={{ fontSize: 10, color: appMode === 'offline' ? COLOR + 'AA' : colors.textMuted }}>দ্রুত, অফলাইন</Text>
             </TouchableOpacity>
             <TouchableOpacity
               onPress={() => setAppMode('ai')}
               style={{ flex: 1, paddingVertical: 9, borderRadius: 9, alignItems: 'center',
-                backgroundColor: appMode === 'ai' ? '#fff' : 'transparent',
+                backgroundColor: appMode === 'ai' ? colors.card : 'transparent',
                 elevation: appMode === 'ai' ? 2 : 0 }}
               activeOpacity={0.7}
             >
-              <Text style={{ fontSize: 12, fontWeight: '700', color: appMode === 'ai' ? AI_COLOR : '#64748B' }}>🤖 AI / Gemini</Text>
-              <Text style={{ fontSize: 10, color: appMode === 'ai' ? AI_COLOR + 'AA' : '#94A3B8' }}>স্মার্ট, অনলাইন</Text>
+              <Text style={{ fontSize: 12, fontWeight: '700', color: appMode === 'ai' ? AI_COLOR : colors.textSub }}>🤖 AI / Gemini</Text>
+              <Text style={{ fontSize: 10, color: appMode === 'ai' ? AI_COLOR + 'AA' : colors.textMuted }}>স্মার্ট, অনলাইন</Text>
             </TouchableOpacity>
           </View>
 
@@ -283,20 +313,20 @@ mode: standard = একটি স্তর, aggressive = দুটি স্ত�
               {appMode === 'offline' && (
                 <>
                   <SectionCard>
-                    <Text style={S.label}>মোড বেছে নিন</Text>
+                    <Text style={s.label}>মোড বেছে নিন</Text>
                     {MODES.map(m => (
                       <TouchableOpacity key={m.key} onPress={() => setMode(m.key)}
                         style={{ flexDirection: 'row', alignItems: 'center', padding: 12, borderRadius: 10,
-                          borderWidth: 1.5, borderColor: mode === m.key ? COLOR : '#E2E8F0',
-                          backgroundColor: mode === m.key ? '#F0F9FF' : '#F8FAFC', marginBottom: 8 }}
+                          borderWidth: 1.5, borderColor: mode === m.key ? COLOR : colors.cardBorder,
+                          backgroundColor: mode === m.key ? COLOR + '14' : colors.bg, marginBottom: 8 }}
                         activeOpacity={0.7}>
-                        <View style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: mode === m.key ? COLOR + '20' : '#E2E8F0',
+                        <View style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: mode === m.key ? COLOR + '20' : colors.cardBorder,
                           alignItems: 'center', justifyContent: 'center', marginRight: 10 }}>
                           <Text style={{ fontSize: 16 }}>{m.icon}</Text>
                         </View>
                         <View style={{ flex: 1 }}>
-                          <Text style={{ fontSize: 14, fontWeight: '700', color: mode === m.key ? COLOR : '#334155' }}>{m.label}</Text>
-                          <Text style={{ fontSize: 12, color: '#94A3B8' }}>{m.desc}</Text>
+                          <Text style={{ fontSize: 14, fontWeight: '700', color: mode === m.key ? COLOR : colors.text }}>{m.label}</Text>
+                          <Text style={{ fontSize: 12, color: colors.textMuted }}>{m.desc}</Text>
                         </View>
                         {mode === m.key && <Text style={{ color: COLOR, fontSize: 16 }}>✓</Text>}
                       </TouchableOpacity>
@@ -304,35 +334,35 @@ mode: standard = একটি স্তর, aggressive = দুটি স্ত�
                   </SectionCard>
 
                   <SectionCard>
-                    <Text style={S.label}>Preset বেছে নিন</Text>
+                    <Text style={s.label}>Preset বেছে নিন</Text>
                     <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
                       {PRESETS.map(p => (
                         <TouchableOpacity key={p.label} onPress={() => setOpacity(p.value)}
                           style={{ paddingVertical: 7, paddingHorizontal: 12, borderRadius: 20,
-                            borderWidth: 1.5, borderColor: Math.abs(opacity - p.value) < 0.01 ? COLOR : '#E2E8F0',
-                            backgroundColor: Math.abs(opacity - p.value) < 0.01 ? '#F0F9FF' : '#F8FAFC' }}
+                            borderWidth: 1.5, borderColor: Math.abs(opacity - p.value) < 0.01 ? COLOR : colors.cardBorder,
+                            backgroundColor: Math.abs(opacity - p.value) < 0.01 ? COLOR + '14' : colors.bg }}
                           activeOpacity={0.7}>
-                          <Text style={{ fontSize: 12, fontWeight: '700', color: Math.abs(opacity - p.value) < 0.01 ? COLOR : '#64748B' }}>
+                          <Text style={{ fontSize: 12, fontWeight: '700', color: Math.abs(opacity - p.value) < 0.01 ? COLOR : colors.textSub }}>
                             {p.label}
                           </Text>
                         </TouchableOpacity>
                       ))}
                     </View>
                     {activePreset && (
-                      <View style={{ backgroundColor: '#F0F9FF', borderRadius: 8, padding: 8, marginBottom: 10 }}>
-                        <Text style={{ color: '#0369A1', fontSize: 12 }}>💡 {activePreset.desc}</Text>
+                      <View style={{ backgroundColor: COLOR + '14', borderRadius: 8, padding: 8, marginBottom: 10 }}>
+                        <Text style={{ color: COLOR, fontSize: 12 }}>💡 {activePreset.desc}</Text>
                       </View>
                     )}
                     <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 4 }}>
-                      <Text style={{ color: '#94A3B8', fontSize: 12 }}>হালকা</Text>
+                      <Text style={{ color: colors.textMuted, fontSize: 12 }}>হালকা</Text>
                       <Text style={{ color: COLOR, fontWeight: '700', fontSize: 14 }}>{Math.round(opacity * 100)}%</Text>
-                      <Text style={{ color: '#94A3B8', fontSize: 12 }}>বেশি</Text>
+                      <Text style={{ color: colors.textMuted, fontSize: 12 }}>বেশি</Text>
                     </View>
                     <Slider minimumValue={0.05} maximumValue={0.65} step={0.05} value={opacity} onValueChange={setOpacity}
-                      minimumTrackTintColor={COLOR} maximumTrackTintColor="#E2E8F0" thumbTintColor={COLOR} />
-                    <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 10, backgroundColor: '#F8FAFC', borderRadius: 8, padding: 8, gap: 6 }}>
-                      <View style={{ width: 28, height: 28, borderRadius: 6, backgroundColor: `rgba(255,255,255,${opacity})`, borderWidth: 1, borderColor: '#CBD5E1' }} />
-                      <Text style={{ color: '#64748B', fontSize: 12 }}>এই মাত্রায় পটভূমির উপর সাদা আবরণ পড়বে</Text>
+                      minimumTrackTintColor={COLOR} maximumTrackTintColor={colors.cardBorder} thumbTintColor={COLOR} />
+                    <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 10, backgroundColor: colors.bgAlt || '#F8FAFC', borderRadius: 8, padding: 8, gap: 6 }}>
+                      <View style={{ width: 28, height: 28, borderRadius: 6, backgroundColor: `rgba(255,255,255,${opacity})`, borderWidth: 1, borderColor: colors.cardBorder }} />
+                      <Text style={{ color: colors.textSub, fontSize: 12 }}>এই মাত্রায় পটভূমির উপর সাদা আবরণ পড়বে</Text>
                     </View>
                   </SectionCard>
                 </>
@@ -346,54 +376,48 @@ mode: standard = একটি স্তর, aggressive = দুটি স্ত�
                     </View>
                     <View style={{ flex: 1 }}>
                       <Text style={{ fontSize: 15, fontWeight: '800', color: AI_COLOR }}>Gemini AI মোড</Text>
-                      <Text style={{ fontSize: 12, color: '#64748B' }}>AI বিশ্লেষণ করে সেরা প্যারামিটার নির্ধারণ করবে</Text>
+                      <Text style={{ fontSize: 12, color: colors.textSub }}>AI বিশ্লেষণ করে সেরা প্যারামিটার নির্ধারণ করবে</Text>
                     </View>
                   </View>
 
-                  <Text style={{ fontSize: 13, fontWeight: '700', color: '#475569', marginBottom: 6 }}>Gemini API Key</Text>
+                  <Text style={{ fontSize: 13, fontWeight: '700', color: colors.text, marginBottom: 6 }}>Gemini API Key</Text>
                   <View style={{ flexDirection: 'row', gap: 8, marginBottom: 8 }}>
                     <TextInput
-                      style={{ flex: 1, borderWidth: 1.5, borderColor: apiKey ? AI_COLOR : '#CBD5E1', borderRadius: 8,
-                        paddingHorizontal: 12, paddingVertical: 10, fontSize: 13, color: '#1E293B', backgroundColor: '#FAFAFA' }}
+                      style={{ flex: 1, borderWidth: 1.5, borderColor: apiKey ? AI_COLOR : colors.cardBorder, borderRadius: 8,
+                        paddingHorizontal: 12, paddingVertical: 10, fontSize: 13, color: colors.text, backgroundColor: colors.input }}
                       value={apiKey}
                       onChangeText={setApiKey}
                       placeholder="AIza..."
-                      placeholderTextColor="#94A3B8"
+                      placeholderTextColor={colors.textMuted}
                       secureTextEntry={!showApiKey}
                       autoCapitalize="none"
                       autoCorrect={false}
                     />
                     <TouchableOpacity onPress={() => setShowApiKey(!showApiKey)}
-                      style={{ borderWidth: 1, borderColor: '#E2E8F0', borderRadius: 8, paddingHorizontal: 12, justifyContent: 'center', backgroundColor: '#F8FAFC' }}>
-                      <Text style={{ fontSize: 12, color: '#64748B' }}>{showApiKey ? 'লুকান' : 'দেখান'}</Text>
+                      style={{ borderWidth: 1, borderColor: colors.cardBorder, borderRadius: 8, paddingHorizontal: 12, justifyContent: 'center', backgroundColor: colors.bg }}>
+                      <Text style={{ fontSize: 12, color: colors.textSub }}>{showApiKey ? 'লুকান' : 'দেখান'}</Text>
                     </TouchableOpacity>
                   </View>
 
                   <TouchableOpacity onPress={() => Alert.alert('API Key কোথায় পাবেন?',
-                    '১. aistudio.google.com এ যান\n২. "Get API Key" বাটনে চাপুন\n৩. বিনামূল্যে API Key তৈরি করুন\n\nKey এই অ্যাপে সেভ হয় না, শুধু এই সেশনে ব্যবহার হয়।')}
+                    '১. aistudio.google.com এ যান\n২. "Get API Key" বাটনে চাপুন\n৩. বিনামূল্যে API Key তৈরি করুন\n\nKey এই অ্যাপে সেভ হয় না, শুধু এই সেশনের জন্য।')}
                     style={{ marginBottom: 12 }}>
                     <Text style={{ color: AI_COLOR, fontSize: 12, fontWeight: '600' }}>💡 API Key কোথায় পাবেন? →</Text>
                   </TouchableOpacity>
 
-                  <View style={{ backgroundColor: '#EEF2FF', borderRadius: 8, padding: 10, gap: 4 }}>
+                  <View style={{ backgroundColor: AI_COLOR + '14', borderRadius: 8, padding: 10, gap: 4 }}>
                     <Text style={{ color: AI_COLOR, fontSize: 12, fontWeight: '700' }}>AI মোড কীভাবে কাজ করে:</Text>
-                    <Text style={{ color: '#6366F1', fontSize: 11, lineHeight: 17 }}>
+                    <Text style={{ color: colors.textSub, fontSize: 11, lineHeight: 17 }}>
                       ১. PDF-এর তথ্য Gemini-কে পাঠানো হয়{'\n'}
                       ২. AI সেরা whitening প্যারামিটার নির্ধারণ করে{'\n'}
                       ৩. সেই প্যারামিটার দিয়ে অফলাইনে প্রসেস হয়
                     </Text>
                   </View>
-
-                  <View style={{ backgroundColor: '#FFFBEB', borderRadius: 8, padding: 8, marginTop: 8, borderLeftWidth: 3, borderLeftColor: '#F59E0B' }}>
-                    <Text style={{ color: '#92400E', fontSize: 11 }}>
-                      📌 ছবি-ভিত্তিক AI whitening (pixel-level) এর জন্য Web সংস্করণ ব্যবহার করুন।
-                    </Text>
-                  </View>
                 </SectionCard>
               )}
 
-              <TouchableOpacity style={[S.actionBtn, { backgroundColor: accentColor }]} onPress={startProcess}>
-                <Text style={S.actionBtnText}>
+              <TouchableOpacity style={[ts.actionBtn, { backgroundColor: accentColor }]} onPress={startProcess}>
+                <Text style={ts.actionBtnText}>
                   {appMode === 'ai' ? '🤖 AI দিয়ে Whiten করুন' : 'Whiten ও Save করুন'}
                 </Text>
               </TouchableOpacity>
@@ -404,3 +428,18 @@ mode: standard = একটি স্তর, aggressive = দুটি স্ত�
     </ScrollView>
   );
 }
+
+// Helper to convert Uint8Array to B64 for countPages (required by webview)
+async function convertUint8ArrayToBase64(uint8: Uint8Array): Promise<string> {
+    const CHUNK_SIZE = 0x8000;
+    let b64 = "";
+    for (let i = 0; i < uint8.length; i += CHUNK_SIZE) {
+        b64 += String.fromCharCode.apply(null, uint8.subarray(i, i + CHUNK_SIZE) as any);
+    }
+    return btoa(b64);
+}
+
+const styles = (colors: any) => StyleSheet.create({
+    label: { fontSize: 13, fontWeight: '700', color: colors.text, marginBottom: 10 },
+});
+

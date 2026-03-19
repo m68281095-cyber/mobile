@@ -6,7 +6,7 @@ import {
 } from 'react-native';
 import { useLocalSearchParams } from 'expo-router';
 import * as DocumentPicker from 'expo-document-picker';
-import * as FileSystem from 'expo-file-system/legacy';
+import * as FileSystem from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
 import { WebView } from 'react-native-webview';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -20,6 +20,9 @@ import {
   type DocumentBlock, type Language, LANGUAGES,
 } from '@/utils/geminiOcr';
 import { buildDocxHtml } from '@/utils/buildDocxHtml';
+import {
+  useToolStyles, readFileAsUint8Array, saveFile, ToolState,
+} from '@/components/ToolShell';
 
 const ACCENT = '#7C3AED';
 const API_KEY_STORAGE = 'gemini_api_key_ocr';
@@ -38,19 +41,23 @@ type RefineLevel = 0 | 1 | 2;
 
 const SCOPE_OPTIONS: { id: Scope; label: string; desc: string }[] = [
   { id: 'current', label: 'নির্দিষ্ট পেজ', desc: 'একটি পেজ' },
-  { id: 'range',   label: 'পেজ রেঞ্জ',    desc: 'শুরু–শেষ' },
-  { id: 'all',     label: 'সম্পূর্ণ PDF',  desc: 'সব পেজ' },
+  { id: 'range', label: 'পেজ রেঞ্জ', desc: 'শুরু–শেষ' },
+  { id: 'all', label: 'সম্পূর্ণ PDF', desc: 'সব পেজ' },
 ];
 
 const REFINE_OPTIONS: { id: RefineLevel; label: string; desc: string }[] = [
-  { id: 0, label: 'দ্রুত',     desc: '১ধাপ (কম API খরচ)' },
+  { id: 0, label: 'দ্রুত', desc: '১ধাপ (কম API খরচ)' },
   { id: 1, label: 'স্ট্যান্ডার্ড', desc: '২ধাপ (উচ্চ নির্ভুলতা)' },
-  { id: 2, label: 'নির্ভুল',   desc: '৩ধাপ (সর্বোচ্চ নির্ভুলতা)' },
+  { id: 2, label: 'নির্ভুল', desc: '৩ধাপ (সর্বোচ্চ নির্ভুলতা)' },
 ];
+
+
+
 
 export default function OcrScreen() {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
+  const ts = useToolStyles();
   const params = useLocalSearchParams<{ uri?: string; name?: string; page?: string }>();
 
   const [file, setFile] = useState<{ name: string; uri: string } | null>(
@@ -89,7 +96,7 @@ export default function OcrScreen() {
   const collectedImages = useRef<{ pageNum: number; base64: string }[]>([]);
 
   useEffect(() => {
-    AsyncStorage.getItem(API_KEY_STORAGE).then(k => { if (k) setApiKey(k); });
+    AsyncStorage.getItem(API_KEY_STORAGE).then((k: string | null) => { if (k) setApiKey(k); });
   }, []);
 
   const saveApiKey = async (key: string) => {
@@ -129,14 +136,14 @@ export default function OcrScreen() {
     const startPage = parseInt(startPageInput, 10) || 1;
     const endPage = scope === 'all' ? -1
       : scope === 'current' ? startPage
-      : (parseInt(endPageInput, 10) || startPage);
+        : (parseInt(endPageInput, 10) || startPage);
 
     try {
       const cached = await isPdfjsCached();
       if (!cached) {
         setPhase('downloading');
         setStatusText('PDF.js লাইব্রেরি ডাউনলোড হচ্ছে...');
-        await ensurePdfjsCached(f => {
+        await ensurePdfjsCached((f: number) => {
           setProgressPct(Math.round(f * 100));
           setStatusText(`ডাউনলোড হচ্ছে — ${Math.round(f * 100)}%`);
         });
@@ -146,17 +153,16 @@ export default function OcrScreen() {
       setProgressPct(0);
       setStatusText('PDF পেজ ইমেজে রূপান্তর হচ্ছে...');
 
-      const b64 = await FileSystem.readAsStringAsync(file.uri, {
-        encoding: FileSystem.EncodingType.Base64,
-      });
-      const html = buildPageImageHtml(b64, startPage, endPage);
-      const htmlPath = FileSystem.documentDirectory! + 'ocr_render.html';
-      await FileSystem.writeAsStringAsync(htmlPath, html, { encoding: FileSystem.EncodingType.UTF8 });
+      const renderHtml = buildPageImageHtml(file.uri, startPage, endPage);
+      const renderHtmlPath = FileSystem.cacheDirectory + 'ocr_render.html';
+      await FileSystem.writeAsStringAsync(renderHtmlPath, renderHtml, { encoding: FileSystem.EncodingType.UTF8 });
       collectedImages.current = [];
-      setRenderHtmlPath(htmlPath);
-    } catch (e: any) {
+      setRenderHtmlPath(renderHtmlPath);
+    } catch (e: unknown) {
+      const err = e as Error;
+      console.warn(err);
       setPhase('error');
-      setErrorMsg(e.message || 'ফাইল পড়তে সমস্যা হয়েছে');
+      setErrorMsg(err.message || 'ফাইল পড়তে সমস্যা হয়েছে');
     }
   };
 
@@ -182,7 +188,9 @@ export default function OcrScreen() {
         setPhase('error');
         setErrorMsg(msg.message || 'PDF রেন্ডার ব্যর্থ হয়েছে');
       }
-    } catch {}
+    } catch (e: unknown) {
+      console.warn('Render Message Error:', e);
+    }
   };
 
   const runGeminiPhase = async (images: { pageNum: number; base64: string }[]) => {
@@ -205,7 +213,7 @@ export default function OcrScreen() {
           language,
           includePageBreaks,
           refineLevel,
-          (step, total, msg) => {
+          (step: number, total: number, msg: string) => {
             setGeminiStep(step);
             setGeminiTotalSteps(total);
             const base = 50 + Math.round((bi / batches.length) * 40);
@@ -215,14 +223,15 @@ export default function OcrScreen() {
           },
         );
         allBlocks.push(...batchBlocks);
-        setProcessedPages(prev => [...prev, ...batch.map(b => b.pageNum)]);
+        setProcessedPages((prev: number[]) => [...prev, ...batch.map(b => b.pageNum)]);
       }
 
       setBlocks(allBlocks);
       setProgressPct(100);
       setPhase('result');
-    } catch (e: any) {
-      const msg = e.message || 'Gemini AI ত্রুটি';
+    } catch (e: unknown) {
+      const err = e as Error;
+      const msg = err.message || 'Gemini AI ত্রুটি';
       if (msg.toLowerCase().includes('api key') || msg.toLowerCase().includes('api_key') || msg.includes('400')) {
         setErrorMsg(`API Key সমস্যা: ${msg}\n\nঅনুগ্রহ করে নিচে গিয়ে API Key পরিবর্তন করুন।`);
       } else {
@@ -247,27 +256,33 @@ export default function OcrScreen() {
       const msg = JSON.parse(event.nativeEvent.data);
       setDocxHtmlPath(null);
       if (msg.type === 'done') {
-        const baseName = (file?.name || 'document').replace('.pdf', '');
-        const docxPath = FileSystem.documentDirectory! + baseName + '_ocr.docx';
-        await FileSystem.writeAsStringAsync(docxPath, msg.data, {
-          encoding: FileSystem.EncodingType.Base64,
-        });
+        const base64 = msg.data;
+        const filename = (file?.name.replace(/\.pdf$/i, '') || 'document') + '_ocr.docx';
+        const uri = await saveFile(base64, filename);
         setPhase('result');
-        await Sharing.shareAsync(docxPath, {
-          mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-          dialogTitle: 'Word ফাইল শেয়ার করুন',
-        });
+        await Sharing.shareAsync(uri, { mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
       } else if (msg.type === 'error') {
         setPhase('error');
-        setErrorMsg('Word ফাইল তৈরিতে সমস্যা: ' + (msg.message || ''));
+        setErrorMsg(msg.message || 'Word রেন্ডার ব্যর্থ হয়েছে');
       }
-    } catch {}
+    } catch (e: unknown) {
+      const err = e as Error;
+      console.warn(err);
+      setPhase('error');
+      setErrorMsg(err.message || 'Word তৈরিতে সমস্যা হয়েছে');
+    }
   };
 
   const shareText = async () => {
     const text = blocksToPlainText(blocks);
     if (!text.trim()) return;
-    await Share.share({ message: text });
+    try {
+      const uri = await saveFile(new TextEncoder().encode(text), 'ocr_text.txt');
+      await Sharing.shareAsync(uri, { mimeType: 'text/plain' });
+    } catch (e: unknown) {
+      const err = e as Error;
+      Alert.alert('ত্রুটি', err.message || 'শেয়ার করতে সমস্যা হয়েছে');
+    }
   };
 
   const totalTextLen = blocksToPlainText(blocks).trim().length;
@@ -324,7 +339,7 @@ export default function OcrScreen() {
                 autoCapitalize="none"
                 autoCorrect={false}
               />
-              <TouchableOpacity onPress={() => setShowApiKey(v => !v)} style={styles.eyeBtn}>
+              <TouchableOpacity onPress={() => setShowApiKey((v: boolean) => !v)} style={styles.eyeBtn}>
                 <Text style={{ fontSize: 18 }}>{showApiKey ? '🙈' : '👁️'}</Text>
               </TouchableOpacity>
             </View>
@@ -536,7 +551,7 @@ export default function OcrScreen() {
               <View style={styles.phaseRow}>
                 {[
                   { key: 'rendering', icon: '🖼️', label: 'রেন্ডার' },
-                  { key: 'gemini',    icon: '🤖', label: 'Gemini AI' },
+                  { key: 'gemini', icon: '🤖', label: 'Gemini AI' },
                 ].map((p, idx) => {
                   const isActive = phase === p.key;
                   const isDone =
@@ -624,7 +639,7 @@ export default function OcrScreen() {
             </View>
 
             {/* Block viewer */}
-            {blocks.map((block, idx) => (
+            {blocks.map((block: DocumentBlock, idx: number) => (
               <BlockView key={idx} block={block} colors={colors} />
             ))}
 
@@ -641,7 +656,7 @@ export default function OcrScreen() {
   );
 }
 
-function BlockView({ block, colors }: { block: DocumentBlock; colors: any }) {
+function BlockView({ block, colors }: { block: DocumentBlock; colors: any; key?: any }) {
   if (block.type === 'separator') {
     return <View style={[styles.separatorLine, { borderColor: colors.cardBorder }]} />;
   }
@@ -827,3 +842,4 @@ const styles = StyleSheet.create({
   modalBtn: { flex: 1, paddingVertical: 12, borderRadius: 10, alignItems: 'center' },
   modalBtnText: { fontSize: 15, fontWeight: '700' },
 });
+

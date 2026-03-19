@@ -2,14 +2,14 @@ import { router } from 'expo-router';
 import React, { useRef, useState } from 'react';
 import { View, Text, TouchableOpacity, ScrollView, Alert, TextInput, StyleSheet } from 'react-native';
 import * as DocumentPicker from 'expo-document-picker';
-import * as FileSystem from 'expo-file-system/legacy';
+import * as Sharing from 'expo-sharing';
 import { PDFDocument, degrees, EncryptedPDFError } from 'pdf-lib';
 import {
   ProgressView, ResultView, ErrorView, FilePicker, SectionCard, ChipButton,
-  saveAndShare, saveToCache, S, usePreloadedFile,
+  useToolStyles, usePreloadedFile, readFileAsUint8Array, saveFile, ToolState,
 } from '@/components/ToolShell';
 import { useTheme } from '@/context/ThemeContext';
-import PdfThumbnail from '@/components/PdfThumbnail';
+import PagePlaceholder from '@/components/PagePlaceholder';
 import PasswordModal from '@/components/PasswordModal';
 import { usePassword } from '@/context/PasswordContext';
 import { useContinue } from '@/context/ContinueContext';
@@ -63,19 +63,19 @@ export default function RotateScreen() {
   const { setContinueFile } = useContinue();
   const { colors } = useTheme();
   const countPages = usePdfjsPageCount();
+  const ts = useToolStyles();
 
   const [file, setFile] = useState<{ name: string; uri: string } | null>(null);
-  const [pdfB64, setPdfB64] = useState<string | null>(null);
   const [pageCount, setPageCount] = useState(0);
   const [visualRotations, setVisualRotations] = useState<number[]>([]);
   const [angle, setAngle] = useState(90);
   const [pageMode, setPageMode] = useState('all');
   const [customEntries, setCustomEntries] = useState<CustomEntry[]>([{ id: '1', pageRange: '', angle: 90 }]);
-  const [phase, setPhase] = useState<'idle' | 'processing' | 'result' | 'error'>('idle');
+  const [phase, setPhase] = useState<ToolState>('idle');
   const [progress, setProgress] = useState(0);
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
-  const [outB64, setOutB64] = useState('');
+  const [outUri, setOutUri] = useState<string | null>(null);
   const [outName, setOutName] = useState('');
 
   const [showPasswordModal, setShowPasswordModal] = useState(false);
@@ -87,10 +87,9 @@ export default function RotateScreen() {
     setFile({ name, uri });
     setPhase('idle');
     try {
-      const bytes = await FileSystem.readAsStringAsync(uri, { encoding: FileSystem.EncodingType.Base64 });
+      const bytes = await readFileAsUint8Array(uri);
       const password = getPassword(name);
       const n = await countPages(bytes, password);
-      setPdfB64(bytes);
       setPageCount(n);
       setVisualRotations(Array(n).fill(0));
     } catch (e: any) {
@@ -100,11 +99,13 @@ export default function RotateScreen() {
         pendingName.current = name;
         setPasswordError('');
         setShowPasswordModal(true);
+      } else {
+        Alert.alert('ত্রুটি', 'PDF লোড করতে সমস্যা হয়েছে');
       }
     }
   };
 
-  usePreloadedFile((uri, name) => loadPdfFile(uri, name));
+  usePreloadedFile(loadPdfFile);
 
   const pickFile = async () => {
     const r = await DocumentPicker.getDocumentAsync({ type: 'application/pdf', copyToCacheDirectory: true });
@@ -118,10 +119,9 @@ export default function RotateScreen() {
     const name = pendingName.current;
     if (!uri || !name) return;
     try {
-      const bytes = await FileSystem.readAsStringAsync(uri, { encoding: FileSystem.EncodingType.Base64 });
+      const bytes = await readFileAsUint8Array(uri);
       const n = await countPages(bytes, pwd);
       setPassword(name, pwd);
-      setPdfB64(bytes);
       setPageCount(n);
       setVisualRotations(Array(n).fill(0));
       setFile({ name, uri });
@@ -135,7 +135,7 @@ export default function RotateScreen() {
   };
 
   const tapRotate = (i: number) => {
-    setVisualRotations(prev => {
+    setVisualRotations((prev: number[]) => {
       const arr = [...prev];
       arr[i] = (arr[i] + 90) % 360;
       return arr;
@@ -145,13 +145,13 @@ export default function RotateScreen() {
   const resetAllRotations = () => setVisualRotations(Array(pageCount).fill(0));
 
   const addEntry = () => {
-    setCustomEntries(prev => [...prev, { id: Date.now().toString(), pageRange: '', angle: 90 }]);
+    setCustomEntries((prev: CustomEntry[]) => [...prev, { id: Date.now().toString(), pageRange: '', angle: 90 }]);
   };
   const removeEntry = (id: string) => {
-    setCustomEntries(prev => prev.filter(e => e.id !== id));
+    setCustomEntries((prev: CustomEntry[]) => prev.filter((e: CustomEntry) => e.id !== id));
   };
   const updateEntry = (id: string, field: 'pageRange' | 'angle', value: string | number) => {
-    setCustomEntries(prev => prev.map(e => e.id === id ? { ...e, [field]: value } : e));
+    setCustomEntries((prev: CustomEntry[]) => prev.map((e: CustomEntry) => e.id === id ? { ...e, [field]: value } : e));
   };
 
   const process = async () => {
@@ -159,7 +159,7 @@ export default function RotateScreen() {
     setPhase('processing'); setProgress(5); setStatus('PDF লোড হচ্ছে...');
     try {
       await new Promise(r => setTimeout(r, 0));
-      const bytes = await FileSystem.readAsStringAsync(file.uri, { encoding: FileSystem.EncodingType.Base64 });
+      const bytes = await readFileAsUint8Array(file.uri);
       const password = getPassword(file.name);
       const doc = await PDFDocument.load(bytes, (password ? { password } : {}) as any);
       const pages = doc.getPages();
@@ -207,29 +207,35 @@ export default function RotateScreen() {
       }
 
       setStatus('সেভ হচ্ছে...'); await new Promise(r => setTimeout(r, 0));
-      const out = await doc.saveAsBase64();
-      const name = `rotated_${file.name}`;
-      setOutB64(out); setOutName(name); setProgress(100); setPhase('result');
+      const outBytes = await doc.save();
+      const name = `rotated_${file.name.replace(/\.pdf$/i, '')}.pdf`;
+      const uri = await saveFile(outBytes, name);
+      setOutUri(uri); setOutName(name); setProgress(100); setPhase('result');
     } catch (e: any) { setError(e.message || 'Rotate করতে সমস্যা হয়েছে'); setPhase('error'); }
   };
 
   const handleEditMore = async () => {
-    try {
-      const path = await saveToCache(outB64, outName);
-      setContinueFile({ name: outName, uri: path });
+    if (outUri) {
+      setContinueFile({ name: outName, uri: outUri });
       router.push('/');
-    } catch (e: any) { Alert.alert('ত্রুটি', e.message); }
+    }
+  };
+
+  const onShare = async () => {
+    if (outUri) {
+      await Sharing.shareAsync(outUri, { mimeType: 'application/pdf' });
+    }
   };
 
   const startOver = () => {
-    setFile(null); setPdfB64(null); setPageCount(0); setVisualRotations([]);
-    setPhase('idle'); setProgress(0); setStatus(''); setError('');
+    setFile(null); setPageCount(0); setVisualRotations([]);
+    setPhase('idle'); setProgress(0); setStatus(''); setError(''); setOutUri(null);
   };
 
-  const rotatedCount = visualRotations.filter(r => r > 0).length;
+  const rotatedCount = visualRotations.filter((r: number) => r > 0).length;
 
   return (
-    <ScrollView style={S.container} contentContainerStyle={S.content}>
+    <ScrollView style={ts.container} contentContainerStyle={ts.content}>
       <PasswordModal
         visible={showPasswordModal}
         fileName={pendingName.current || file?.name || ''}
@@ -244,7 +250,7 @@ export default function RotateScreen() {
           title="Rotate সম্পন্ন!"
           outputFileName={outName}
           onFileNameChange={setOutName}
-          onShare={() => saveAndShare(outB64, outName).catch(e => Alert.alert('ত্রুটি', e.message))}
+          onShare={onShare}
           onStartOver={startOver}
           onEditMore={handleEditMore}
           accentColor={COLOR}
@@ -253,83 +259,74 @@ export default function RotateScreen() {
       {phase === 'error' && <ErrorView message={error} onRetry={process} onStartOver={startOver} />}
       {phase === 'idle' && (
         <>
-          <Text style={S.desc}>PDF পেজ নির্বাচিত কোণে ঘোরান — প্রতিটি পেজ আলাদাভাবেও করা যাবে</Text>
+          <Text style={ts.desc}>PDF পেজ নির্বাচিত কোণে ঘোরান — প্রতিটি পেজ আলাদাভাবেও করা যাবে</Text>
           <FilePicker onPick={pickFile} color={COLOR} fileName={file?.name} />
           {file && (
             <>
               <SectionCard>
-                <Text style={S.label}>কোন পেজ?</Text>
+                <Text style={ts.label}>কোন পেজ?</Text>
                 <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
-                  {PAGE_MODES.map(m => (
-                    <ChipButton key={m.value} label={m.label} active={pageMode === m.value} color={COLOR} onPress={() => setPageMode(m.value)} />
-                  ))}
+                  {PAGE_MODES.map(m => <ChipButton key={m.value} label={m.label} active={pageMode === m.value} color={COLOR} onPress={() => setPageMode(m.value)} />)}
                 </View>
               </SectionCard>
 
               {pageMode === 'visual' ? (
                 <SectionCard>
-                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
                     <View>
-                      <Text style={S.label}>পেজ thumbnail</Text>
-                      <Text style={{ fontSize: 11, color: '#94A3B8', marginTop: 2 }}>ট্যাপ করুন → ৯০° করে ঘোরাবে</Text>
+                      <Text style={ts.label}>পেজ thumbnail</Text>
+                      <Text style={{ fontSize: 11, color: colors.textMuted, marginTop: 2 }}>ট্যাপ করুন → ৯০° করে ঘোরাবে</Text>
                     </View>
                     {rotatedCount > 0 && (
                       <TouchableOpacity onPress={resetAllRotations}
-                        style={{ backgroundColor: '#F0FDF4', borderRadius: 8, paddingHorizontal: 10, paddingVertical: 5, borderWidth: 1, borderColor: COLOR + '40' }}>
+                        style={{ backgroundColor: colors.dangerBg, borderRadius: 8, paddingHorizontal: 10, paddingVertical: 5, borderWidth: 1, borderColor: COLOR + '40' }}>
                         <Text style={{ color: COLOR, fontSize: 12, fontWeight: '700' }}>↺ রিসেট</Text>
                       </TouchableOpacity>
                     )}
                   </View>
 
-                  {pdfB64 ? (
-                    <>
-                      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10, justifyContent: 'flex-start' }}>
-                        {Array.from({ length: pageCount }, (_, i) => {
-                          const rot = visualRotations[i] ?? 0;
-                          return (
-                            <TouchableOpacity key={i} onPress={() => tapRotate(i)} activeOpacity={0.8}>
-                              <View style={{ position: 'relative' }}>
-                                <PdfThumbnail
-                                  pdfBase64={pdfB64}
-                                  pageNum={i + 1}
-                                  width={96}
-                                  height={126}
-                                  selected={rot > 0}
-                                  accentColor={COLOR}
-                                  showPageNum={true}
-                                  label={`পেজ ${i + 1}`}
-                                />
-                                {rot > 0 && (
-                                  <View style={rtStyles.rotBadge}>
-                                    <Text style={rtStyles.rotBadgeText}>{rotationLabel(rot)}</Text>
-                                  </View>
-                                )}
-                                <View style={rtStyles.tapHint}>
-                                  <Text style={{ color: COLOR, fontSize: 14 }}>↻</Text>
-                                </View>
+                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10, justifyContent: 'flex-start' }}>
+                    {Array.from({ length: pageCount }, (_, i) => {
+                      const rot = visualRotations[i] ?? 0;
+                      return (
+                        <TouchableOpacity key={i} onPress={() => tapRotate(i)} activeOpacity={0.8}>
+                          <View style={{ position: 'relative' }}>
+                            <PagePlaceholder
+                              pageNum={i + 1}
+                              width={96}
+                              height={126}
+                              selected={rot > 0}
+                              accentColor={COLOR}
+                              showPageNum={true}
+                              label={`পেজ ${i + 1}`}
+                            />
+                            {rot > 0 && (
+                              <View style={rtStyles.rotBadge}>
+                                <Text style={rtStyles.rotBadgeText}>{rotationLabel(rot)}</Text>
                               </View>
-                            </TouchableOpacity>
-                          );
-                        })}
-                      </View>
-                      {rotatedCount > 0 && (
-                        <Text style={{ fontSize: 12, color: COLOR, fontWeight: '700', marginTop: 10, textAlign: 'center' }}>
-                          {rotatedCount}টি পেজে rotation সেট হয়েছে
-                        </Text>
-                      )}
-                      {rotatedCount === 0 && (
-                        <Text style={{ fontSize: 11, color: '#94A3B8', marginTop: 10, textAlign: 'center' }}>
-                          কোনো পেজে ট্যাপ করুন — প্রতিটি ট্যাপে ৯০° যোগ হবে
-                        </Text>
-                      )}
-                    </>
-                  ) : (
-                    <Text style={{ color: '#94A3B8', fontSize: 13 }}>PDF লোড হচ্ছে...</Text>
+                            )}
+                            <View style={rtStyles.tapHint}>
+                              <Text style={{ color: COLOR, fontSize: 14 }}>↻</Text>
+                            </View>
+                          </View>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+                  {rotatedCount > 0 && (
+                    <Text style={{ fontSize: 12, color: COLOR, fontWeight: '700', marginTop: 10, textAlign: 'center' }}>
+                      {rotatedCount}টি পেজে rotation সেট হয়েছে
+                    </Text>
+                  )}
+                  {rotatedCount === 0 && (
+                    <Text style={{ fontSize: 11, color: colors.textMuted, marginTop: 10, textAlign: 'center' }}>
+                      কোনো পেজে ট্যাপ করুন — প্রতিটি ট্যাপে ৯০° যোগ হবে
+                    </Text>
                   )}
                 </SectionCard>
               ) : pageMode !== 'custom' ? (
                 <SectionCard>
-                  <Text style={S.label}>কত ডিগ্রি?</Text>
+                  <Text style={ts.label}>কত ডিগ্রি?</Text>
                   <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
                     {ANGLES.map(a => <ChipButton key={a.value} label={a.label} active={angle === a.value} color={COLOR} onPress={() => setAngle(a.value)} />)}
                   </View>
@@ -337,14 +334,14 @@ export default function RotateScreen() {
               ) : (
                 <SectionCard>
                   <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
-                    <Text style={S.label}>প্রতিটি পেজের Rotation</Text>
+                    <Text style={ts.label}>প্রতিটি পেজের Rotation</Text>
                     <TouchableOpacity onPress={addEntry}
                       style={{ backgroundColor: COLOR + '20', borderRadius: 8, paddingHorizontal: 10, paddingVertical: 5, borderWidth: 1, borderColor: COLOR + '60' }}>
                       <Text style={{ color: COLOR, fontSize: 12, fontWeight: '700' }}>+ যোগ করুন</Text>
                     </TouchableOpacity>
                   </View>
-                  <Text style={{ fontSize: 11, color: '#94A3B8', marginBottom: 8 }}>পেজ নম্বর বা রেঞ্জ দিন — যেমন: 1, 3-5, 7</Text>
-                  {customEntries.map((entry, idx) => (
+                  <Text style={{ fontSize: 11, color: colors.textMuted, marginBottom: 8 }}>পেজ নম্বর বা রেঞ্জ দিন — যেমন: 1, 3-5, 7</Text>
+                  {customEntries.map((entry: CustomEntry, idx: number) => (
                     <View key={entry.id} style={{ backgroundColor: colors.bg, borderRadius: 10, padding: 10, marginBottom: 8, borderWidth: 1, borderColor: colors.cardBorder }}>
                       <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 8 }}>
                         <View style={{ width: 22, height: 22, borderRadius: 11, backgroundColor: COLOR, alignItems: 'center', justifyContent: 'center', marginRight: 8 }}>
@@ -359,8 +356,8 @@ export default function RotateScreen() {
                         />
                         {customEntries.length > 1 && (
                           <TouchableOpacity onPress={() => removeEntry(entry.id)}
-                            style={{ marginLeft: 8, width: 28, height: 28, borderRadius: 14, backgroundColor: '#FEE2E2', alignItems: 'center', justifyContent: 'center' }}>
-                            <Text style={{ color: '#EF4444', fontSize: 14, fontWeight: '700' }}>×</Text>
+                            style={{ marginLeft: 8, width: 28, height: 28, borderRadius: 14, backgroundColor: colors.dangerBg, alignItems: 'center', justifyContent: 'center' }}>
+                            <Text style={{ color: COLOR, fontSize: 14, fontWeight: '700' }}>×</Text>
                           </TouchableOpacity>
                         )}
                       </View>
@@ -378,11 +375,11 @@ export default function RotateScreen() {
               )}
 
               <TouchableOpacity
-                style={[S.actionBtn, { backgroundColor: COLOR, opacity: pageMode === 'visual' && rotatedCount === 0 ? 0.5 : 1 }]}
+                style={[ts.actionBtn, { backgroundColor: COLOR, opacity: pageMode === 'visual' && rotatedCount === 0 ? 0.5 : 1 }]}
                 onPress={process}
                 disabled={pageMode === 'visual' && rotatedCount === 0}
               >
-                <Text style={S.actionBtnText}>
+                <Text style={ts.actionBtnText}>
                   {pageMode === 'visual'
                     ? (rotatedCount > 0 ? `${rotatedCount} পেজ Rotate করে Save করুন` : 'পেজ বাছুন (ট্যাপ করুন)')
                     : 'Rotate ও Save করুন'}
@@ -401,3 +398,4 @@ const rtStyles = StyleSheet.create({
   rotBadgeText: { color: '#fff', fontSize: 10, fontWeight: '800' },
   tapHint: { position: 'absolute', bottom: 26, right: 4, width: 22, height: 22, borderRadius: 11, backgroundColor: '#0891B222', alignItems: 'center', justifyContent: 'center' },
 });
+

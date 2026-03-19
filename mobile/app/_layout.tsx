@@ -22,14 +22,16 @@ import { PdfjsPageCounterProvider } from "@/context/PdfjsPageCounterContext";
 
 SplashScreen.preventAutoHideAsync();
 
-const queryClient = new QueryClient();
+const queryClient = new QueryClient({
+  defaultOptions: { queries: { retry: 2 } },
+});
 
 function RootLayoutNav() {
   const { colors } = useTheme();
   return (
     <Stack
       screenOptions={{
-        headerStyle: { backgroundColor: '#1D4ED8' },
+        headerStyle: { backgroundColor: colors.navHeader },
         headerTintColor: '#FFFFFF',
         headerTitleStyle: { fontWeight: 'bold' },
         headerBackTitle: 'গৃহ',
@@ -37,38 +39,46 @@ function RootLayoutNav() {
       }}>
       <Stack.Screen name="index" options={{ headerShown: false }} />
       <Stack.Screen name="tools" options={{ headerShown: false }} />
-      <Stack.Screen name="screens/merge" options={{ title: 'Merge PDFs' }} />
-      <Stack.Screen name="screens/split" options={{ title: 'Split PDF' }} />
-      <Stack.Screen name="screens/split-by-line" options={{ title: 'Split by Range' }} />
-      <Stack.Screen name="screens/rotate" options={{ title: 'Rotate PDF' }} />
-      <Stack.Screen name="screens/compress" options={{ title: 'Compress PDF' }} />
-      <Stack.Screen name="screens/organize" options={{ title: 'Organize Pages' }} />
-      <Stack.Screen name="screens/remove-pages" options={{ title: 'Remove Pages' }} />
-      <Stack.Screen name="screens/image-to-pdf" options={{ title: 'Image to PDF' }} />
-      <Stack.Screen name="screens/pdf-to-image" options={{ title: 'PDF to Image' }} />
-      <Stack.Screen name="screens/invert" options={{ title: 'Invert Colors' }} />
-      <Stack.Screen name="screens/whitener" options={{ title: 'Whiten PDF' }} />
-      <Stack.Screen name="screens/enhance-contrast" options={{ title: 'Enhance Contrast' }} />
-      <Stack.Screen name="screens/resize" options={{ title: 'Resize Pages' }} />
-      <Stack.Screen name="screens/repair" options={{ title: 'Repair PDF' }} />
-      <Stack.Screen name="screens/nup" options={{ title: 'N-Up Layout' }} />
-      <Stack.Screen name="screens/booklet" options={{ title: 'Booklet' }} />
-      <Stack.Screen name="screens/four-up-booklet" options={{ title: '4-Up Booklet' }} />
-      <Stack.Screen name="screens/auto-process" options={{ title: 'Auto Process' }} />
-      <Stack.Screen name="screens/ocr" options={{ title: 'OCR / টেক্সট বের করুন' }} />
-      <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+      <Stack.Screen name="screens/merge" options={{ title: 'PDF একত্র করুন' }} />
+      <Stack.Screen name="screens/split" options={{ title: 'PDF ভাগ করুন' }} />
+      <Stack.Screen name="screens/split-by-line" options={{ title: 'রেঞ্জ দিয়ে ভাগ' }} />
+      <Stack.Screen name="screens/rotate" options={{ title: 'PDF ঘোরান' }} />
+      <Stack.Screen name="screens/compress" options={{ title: 'সাইজ কমান' }} />
+      <Stack.Screen name="screens/organize" options={{ title: 'পেজ সাজান' }} />
+      <Stack.Screen name="screens/remove-pages" options={{ title: 'পেজ মুছুন' }} />
+      <Stack.Screen name="screens/image-to-pdf" options={{ title: 'ছবি থেকে PDF' }} />
+      <Stack.Screen name="screens/pdf-to-image" options={{ title: 'PDF থেকে ছবি' }} />
+      <Stack.Screen name="screens/invert" options={{ title: 'রঙ উল্টান' }} />
+      <Stack.Screen name="screens/whitener" options={{ title: 'PDF সাদা করুন' }} />
+      <Stack.Screen name="screens/enhance-contrast" options={{ title: 'কনট্রাস্ট বাড়ান' }} />
+      <Stack.Screen name="screens/resize" options={{ title: 'পেজ রিসাইজ করুন' }} />
+      <Stack.Screen name="screens/repair" options={{ title: 'PDF মেরামত' }} />
+      <Stack.Screen name="screens/nup" options={{ title: 'N-Up লেআউট' }} />
+      <Stack.Screen name="screens/booklet" options={{ title: 'বুকলেট' }} />
+      <Stack.Screen name="screens/four-up-booklet" options={{ title: '৪-আপ বুকলেট' }} />
+      <Stack.Screen name="screens/auto-process" options={{ title: 'অটো প্রসেস' }} />
+      <Stack.Screen name="screens/ocr" options={{ title: 'টেক্সট বের করুন (OCR)' }} />
     </Stack>
   );
 }
 
 function FirstRunSetup({ onDone }: { onDone: () => void }) {
+  const { colors } = useTheme();
   const [progress, setProgress] = useState(0);
   const [statusText, setStatusText] = useState('PDF ইঞ্জিন প্রস্তুত হচ্ছে...');
   const [error, setError] = useState<string | null>(null);
   const animatedWidth = React.useRef(new Animated.Value(0)).current;
   const pulse = React.useRef(new Animated.Value(1)).current;
+  const fadeAnim = React.useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
+    Animated.timing(fadeAnim, {
+      toValue: 1,
+      duration: 600,
+      easing: Easing.out(Easing.ease),
+      useNativeDriver: true,
+    }).start();
+
     Animated.loop(
       Animated.sequence([
         Animated.timing(pulse, { toValue: 1.08, duration: 900, easing: Easing.inOut(Easing.ease), useNativeDriver: true }),
@@ -124,36 +134,36 @@ function FirstRunSetup({ onDone }: { onDone: () => void }) {
   });
 
   return (
-    <View style={setup.container}>
-      <Animated.View style={[setup.iconWrap, { transform: [{ scale: pulse }] }]}>
-        <Text style={setup.icon}>📄</Text>
+    <Animated.View style={{ flex: 1, backgroundColor: colors.navHeader, alignItems: 'center', justifyContent: 'center', padding: 28, opacity: fadeAnim }}>
+      <Animated.View style={[{ width: 90, height: 90, borderRadius: 24, backgroundColor: 'rgba(255,255,255,0.2)', alignItems: 'center', justifyContent: 'center', marginBottom: 20 }, { transform: [{ scale: pulse }] }]}>
+        <Text style={{ fontSize: 44 }}>📄</Text>
       </Animated.View>
 
-      <Text style={setup.title}>PDF Power Tools</Text>
-      <Text style={setup.subtitle}>প্রথমবার সেটআপ</Text>
+      <Text style={{ fontSize: 26, fontWeight: '800', color: '#fff', marginBottom: 4 }}>PDF Power Tools</Text>
+      <Text style={{ fontSize: 14, color: 'rgba(255,255,255,0.75)', marginBottom: 32 }}>প্রথমবার সেটআপ</Text>
 
-      <View style={setup.card}>
-        <Text style={setup.cardTitle}>PDF ইঞ্জিন ইনস্টল হচ্ছে</Text>
-        <Text style={setup.cardDesc}>
+      <View style={{ width: '100%', backgroundColor: colors.card, borderRadius: 20, padding: 24, shadowColor: '#000', shadowOpacity: 0.15, shadowRadius: 20, elevation: 10, marginBottom: 20 }}>
+        <Text style={{ fontSize: 16, fontWeight: '800', color: colors.text, marginBottom: 6 }}>PDF ইঞ্জিন ইনস্টল হচ্ছে</Text>
+        <Text style={{ fontSize: 13, color: colors.textSub, lineHeight: 19, marginBottom: 20 }}>
           এটি মাত্র একবারই হবে — পরবর্তীতে অ্যাপ সাথে সাথে চালু হবে
         </Text>
 
         {error ? (
-          <View style={setup.errorBox}>
-            <Text style={setup.errorText}>{error}</Text>
+          <View style={{ backgroundColor: colors.dangerBg, borderRadius: 10, padding: 14 }}>
+            <Text style={{ color: colors.danger, fontSize: 13, lineHeight: 19, textAlign: 'center' }}>{error}</Text>
           </View>
         ) : (
           <>
-            <View style={setup.barBg}>
-              <Animated.View style={[setup.barFill, { width: barWidth }]} />
+            <View style={{ height: 10, borderRadius: 10, backgroundColor: colors.progressBg, overflow: 'hidden', marginBottom: 12 }}>
+              <Animated.View style={[{ height: '100%', borderRadius: 10, backgroundColor: colors.accent }, { width: barWidth }]} />
             </View>
-            <Text style={setup.statusText}>{statusText}</Text>
+            <Text style={{ fontSize: 13, color: colors.textSub, textAlign: 'center' }}>{statusText}</Text>
           </>
         )}
       </View>
 
-      <Text style={setup.footnote}>সংযোগের গতির উপর নির্ভর করে কিছুটা সময় লাগতে পারে</Text>
-    </View>
+      <Text style={{ fontSize: 12, color: 'rgba(255,255,255,0.6)', textAlign: 'center', lineHeight: 18 }}>সংযোগের গতির উপর নির্ভর করে কিছুটা সময় লাগতে পারে</Text>
+    </Animated.View>
   );
 }
 
@@ -200,9 +210,13 @@ export default function RootLayout() {
       <ErrorBoundary>
         <QueryClientProvider client={queryClient}>
           <GestureHandlerRootView style={{ flex: 1 }}>
+            {/* @ts-ignore */}
             <ThemeProvider>
+              {/* @ts-ignore */}
               <PasswordProvider>
+                {/* @ts-ignore */}
                 <ContinueProvider>
+                  {/* @ts-ignore */}
                   <PdfjsPageCounterProvider>
                     <RootLayoutNav />
                   </PdfjsPageCounterProvider>
@@ -215,91 +229,3 @@ export default function RootLayout() {
     </SafeAreaProvider>
   );
 }
-
-const setup = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#1D4ED8',
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: 28,
-  },
-  iconWrap: {
-    width: 90,
-    height: 90,
-    borderRadius: 24,
-    backgroundColor: 'rgba(255,255,255,0.2)',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 20,
-  },
-  icon: { fontSize: 44 },
-  title: {
-    fontSize: 26,
-    fontWeight: '800',
-    color: '#fff',
-    marginBottom: 4,
-  },
-  subtitle: {
-    fontSize: 14,
-    color: 'rgba(255,255,255,0.75)',
-    marginBottom: 32,
-  },
-  card: {
-    width: '100%',
-    backgroundColor: '#fff',
-    borderRadius: 20,
-    padding: 24,
-    shadowColor: '#000',
-    shadowOpacity: 0.15,
-    shadowRadius: 20,
-    elevation: 10,
-    marginBottom: 20,
-  },
-  cardTitle: {
-    fontSize: 16,
-    fontWeight: '800',
-    color: '#1e293b',
-    marginBottom: 6,
-  },
-  cardDesc: {
-    fontSize: 13,
-    color: '#64748b',
-    lineHeight: 19,
-    marginBottom: 20,
-  },
-  barBg: {
-    height: 10,
-    borderRadius: 10,
-    backgroundColor: '#e2e8f0',
-    overflow: 'hidden',
-    marginBottom: 12,
-  },
-  barFill: {
-    height: '100%',
-    borderRadius: 10,
-    backgroundColor: '#2563EB',
-  },
-  statusText: {
-    fontSize: 13,
-    color: '#475569',
-    textAlign: 'center',
-  },
-  errorBox: {
-    backgroundColor: '#fef2f2',
-    borderRadius: 10,
-    padding: 14,
-  },
-  errorText: {
-    color: '#dc2626',
-    fontSize: 13,
-    lineHeight: 19,
-    textAlign: 'center',
-  },
-  footnote: {
-    fontSize: 12,
-    color: 'rgba(255,255,255,0.6)',
-    textAlign: 'center',
-    lineHeight: 18,
-  },
-});

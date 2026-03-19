@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import {
   View, Text, TouchableOpacity, ScrollView, StyleSheet,
-  Modal, StatusBar, Platform,
+  Modal, StatusBar, Platform, useWindowDimensions,
 } from 'react-native';
 import { router } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -39,6 +39,7 @@ const CATEGORIES = [
       { id: 'invert',           label: 'Invert',    icon: '🔲', color: '#6D28D9', desc: 'রঙ উল্টে দিন' },
       { id: 'whitener',         label: 'Whiten',    icon: '⬜', color: '#0EA5E9', desc: 'পটভূমি সাদা করুন' },
       { id: 'enhance-contrast', label: 'Contrast',  icon: '🌓', color: '#7C3AED', desc: 'কন্ট্রাস্ট বাড়ান' },
+      { id: 'grayscale',        label: 'Grayscale', icon: '🌑', color: '#475569', desc: 'সাদাকালো করুন' },
     ],
   },
   {
@@ -80,23 +81,39 @@ export default function ToolsScreen() {
   const topPad = Platform.OS === 'web' ? 67 : insets.top;
   const bottomPad = Platform.OS === 'web' ? 34 : insets.bottom;
 
+  const { width } = useWindowDimensions();
+  // We want minimum 150px per card.
+  // E.g., phone (390px) -> 2 cols. Tablet (768px) -> 4 cols.
+  const paddingHorizontal = 16;
+  const gap = 10;
+  const usableWidth = width - (paddingHorizontal * 2);
+  const numColumns = Math.max(2, Math.floor(usableWidth / 150));
+  const cardWidth = (usableWidth - (gap * (numColumns - 1))) / numColumns;
+
   return (
-    <View style={[styles.safe, { backgroundColor: '#1D4ED8', paddingTop: topPad }]}>
-      <StatusBar barStyle="light-content" backgroundColor="#1D4ED8" />
+    <View style={[styles.safe, { backgroundColor: colors.navHeader, paddingTop: topPad }]}>
+      <StatusBar barStyle="light-content" backgroundColor={colors.navHeader} />
 
       <View style={styles.hero}>
         <View style={styles.heroRow}>
           <TouchableOpacity 
             style={styles.settingsBtn} 
             onPress={() => router.back()} 
-            activeOpacity={0.8}>
+            activeOpacity={0.8}
+            accessibilityLabel="Go back"
+            accessibilityRole="button">
             <Text style={{ fontSize: 18 }}>⬅️</Text>
           </TouchableOpacity>
           <View style={{ flex: 1, marginLeft: 12 }}>
             <Text style={styles.heroTitle}>Tool Box</Text>
-            <Text style={styles.heroSub}>১৮টি অফলাইন PDF টুল</Text>
+            <Text style={styles.heroSub}>২০টি অফলাইন PDF টুল</Text>
           </View>
-          <TouchableOpacity style={styles.settingsBtn} onPress={() => setShowSettings(true)} activeOpacity={0.8}>
+          <TouchableOpacity 
+            style={styles.settingsBtn} 
+            onPress={() => setShowSettings(true)} 
+            activeOpacity={0.8}
+            accessibilityLabel="Open Settings"
+            accessibilityRole="button">
             <Text style={{ fontSize: 18 }}>⚙️</Text>
           </TouchableOpacity>
         </View>
@@ -110,7 +127,10 @@ export default function ToolsScreen() {
         <TouchableOpacity
           style={[styles.featured, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}
           onPress={() => navigate('auto-process')}
-          activeOpacity={0.85}>
+          activeOpacity={0.85}
+          accessibilityLabel="Open Auto Process Tool"
+          accessibilityHint="Run multiple operations in a pipeline and save presets"
+          accessibilityRole="button">
           <View style={styles.featuredIconWrap}>
             <Text style={{ fontSize: 26 }}>⚡</Text>
           </View>
@@ -137,9 +157,12 @@ export default function ToolsScreen() {
               {cat.tools.map(tool => (
                 <TouchableOpacity
                   key={tool.id}
-                  style={[styles.card, { backgroundColor: colors.card, borderColor: colors.cardBorder, shadowColor: colors.shadow }]}
+                  style={[styles.card, { width: cardWidth, backgroundColor: colors.card, borderColor: colors.cardBorder, shadowColor: colors.shadow }]}
                   onPress={() => navigate(tool.id)}
-                  activeOpacity={0.85}>
+                  activeOpacity={0.85}
+                  accessibilityLabel={`Open ${tool.label} tool`}
+                  accessibilityHint={tool.desc}
+                  accessibilityRole="button">
                   <View style={[styles.cardIconWrap, { backgroundColor: tool.color + '18' }]}>
                     <Text style={styles.cardIcon}>{tool.icon}</Text>
                   </View>
@@ -182,7 +205,9 @@ export default function ToolsScreen() {
             </View>
             <TouchableOpacity
               style={[styles.closeBtn, { backgroundColor: '#2563EB' }]}
-              onPress={() => setShowSettings(false)}>
+              onPress={() => setShowSettings(false)}
+              accessibilityLabel="Close Settings"
+              accessibilityRole="button">
               <Text style={styles.closeBtnText}>বন্ধ করুন</Text>
             </TouchableOpacity>
           </TouchableOpacity>
@@ -230,7 +255,7 @@ const styles = StyleSheet.create({
   sectionTitle: { fontSize: 15, fontWeight: '800' },
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
   card: {
-    width: '47.5%', borderRadius: 14, borderWidth: 1,
+    borderRadius: 14, borderWidth: 1,
     padding: 14, shadowOpacity: 0.04, shadowRadius: 4, elevation: 2,
   },
   cardIconWrap: {

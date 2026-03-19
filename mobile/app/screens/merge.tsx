@@ -3,11 +3,12 @@ import React, { useRef, useState } from 'react';
 import { View, Text, TouchableOpacity, ScrollView, Switch, Alert } from 'react-native';
 import { GestureDetector, Gesture } from 'react-native-gesture-handler';
 import * as DocumentPicker from 'expo-document-picker';
-import * as FileSystem from 'expo-file-system/legacy';
+import * as FileSystem from 'expo-file-system';
 import { PDFDocument, BlendMode, rgb, EncryptedPDFError } from 'pdf-lib';
 import {
-  ProgressView, ResultView, ErrorView, SectionCard, saveAndShare, saveToCache, S, usePreloadedFile, fromUint8Array,
+  ProgressView, ResultView, ErrorView, SectionCard, saveFile, usePreloadedFile, fromUint8Array, readFileAsUint8Array, useToolStyles,
 } from '@/components/ToolShell';
+import { useTheme } from '@/context/ThemeContext';
 import PasswordModal from '@/components/PasswordModal';
 import { usePassword } from '@/context/PasswordContext';
 import { useContinue } from '@/context/ContinueContext';
@@ -35,6 +36,8 @@ export default function MergeScreen() {
   const { getPassword, setPassword } = usePassword();
   const { setContinueFile } = useContinue();
   const countPages = usePdfjsPageCount();
+  const ts = useToolStyles();
+  const { colors } = useTheme();
 
   const [files, setFiles] = useState<PdfFile[]>([]);
   const [invertColors, setInvertColors] = useState(false);
@@ -155,7 +158,7 @@ export default function MergeScreen() {
         setStatus(`ফাইল ${i + 1}/${files.length} লোড হচ্ছে: ${files[i].name}`);
         setProgress(5 + Math.round((i / files.length) * mergeSpan));
         await new Promise(r => setTimeout(r as any, 0));
-        const bytes = await FileSystem.readAsStringAsync(files[i].uri, { encoding: FileSystem.EncodingType.Base64 });
+        const bytes = await readFileAsUint8Array(files[i].uri);
         const password = getPassword(files[i].name);
         const doc = await PDFDocument.load(bytes, (password ? { password } : { ignoreEncryption: true }) as any);
         const pages = await merged.copyPages(doc, doc.getPageIndices());
@@ -182,7 +185,7 @@ export default function MergeScreen() {
 
   const handleEditMore = async () => {
     try {
-      const path = await saveToCache(outB64, outName);
+      const path = await saveFile(outB64, outName);
       setContinueFile({ name: outName, uri: path });
       router.push('/');
     } catch (e: any) { Alert.alert('ত্রুটি', e.message); }
@@ -193,7 +196,7 @@ export default function MergeScreen() {
   const totalPages = files.reduce((s: number, f: PdfFile) => s + (f.pageCount ?? 0), 0);
 
   return (
-    <ScrollView style={S.container} contentContainerStyle={S.content} scrollEnabled={scrollEnabled}>
+    <ScrollView style={ts.container} contentContainerStyle={ts.content} scrollEnabled={scrollEnabled}>
       <PasswordModal
         visible={showPasswordModal}
         fileName={pendingFile.current?.name || ''}
@@ -209,7 +212,7 @@ export default function MergeScreen() {
           subtitle={`${files.length}টি ফাইল একত্রিত হয়েছে`}
           outputFileName={outName}
           onFileNameChange={setOutName}
-          onShare={() => saveAndShare(outB64, outName).catch(e => Alert.alert('ত্রুটি', e.message))}
+          onShare={() => saveFile(outB64, outName).catch(e => Alert.alert('ত্রুটি', e.message))}
           onStartOver={startOver}
           onEditMore={handleEditMore}
           accentColor={COLOR}
@@ -218,9 +221,9 @@ export default function MergeScreen() {
       {phase === 'error' && <ErrorView message={error} onRetry={process} onStartOver={startOver} />}
       {phase === 'idle' && (
         <>
-          <Text style={S.desc}>একাধিক PDF ফাইল একটিতে একত্র করুন</Text>
+          <Text style={ts.desc}>একাধিক PDF ফাইল একটিতে একত্র করুন</Text>
           <TouchableOpacity
-            style={{ borderWidth: 2, borderColor: COLOR, borderStyle: 'dashed', borderRadius: 12, padding: 18, alignItems: 'center', flexDirection: 'row', justifyContent: 'center', gap: 8 }}
+            style={{ borderWidth: 2, borderColor: COLOR, borderStyle: 'dashed', borderRadius: 12, padding: 18, alignItems: 'center', flexDirection: 'row', justifyContent: 'center', gap: 8, backgroundColor: colors.card }}
             onPress={pickFiles} activeOpacity={0.7}
           >
             <Text style={{ fontSize: 20, color: COLOR }}>+</Text>
@@ -231,30 +234,30 @@ export default function MergeScreen() {
             <SectionCard>
               <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
                 <View>
-                  <Text style={S.label}>{files.length}টি ফাইল</Text>
+                  <Text style={ts.label}>{files.length}টি ফাইল</Text>
                   {totalPages > 0 && (
-                    <Text style={{ fontSize: 11, color: '#94A3B8', marginTop: 1 }}>মোট {totalPages} পেজ</Text>
+                    <Text style={{ fontSize: 11, color: colors.textMuted, marginTop: 1 }}>মোট {totalPages} পেজ</Text>
                   )}
                 </View>
                 <View style={{ flexDirection: 'row', gap: 6 }}>
                   <TouchableOpacity onPress={sortAZ}
-                    style={{ backgroundColor: '#EFF6FF', borderRadius: 6, paddingHorizontal: 9, paddingVertical: 4, borderWidth: 1, borderColor: '#BFDBFE' }}>
-                    <Text style={{ color: COLOR, fontSize: 11, fontWeight: '700' }}>A→Z</Text>
+                    style={{ backgroundColor: colors.accent + '18', borderRadius: 6, paddingHorizontal: 9, paddingVertical: 4, borderWidth: 1, borderColor: colors.accent + '40' }}>
+                    <Text style={{ color: colors.accent, fontSize: 11, fontWeight: '700' }}>A→Z</Text>
                   </TouchableOpacity>
                   <TouchableOpacity onPress={sortZA}
-                    style={{ backgroundColor: '#EFF6FF', borderRadius: 6, paddingHorizontal: 9, paddingVertical: 4, borderWidth: 1, borderColor: '#BFDBFE' }}>
-                    <Text style={{ color: COLOR, fontSize: 11, fontWeight: '700' }}>Z→A</Text>
+                    style={{ backgroundColor: colors.accent + '18', borderRadius: 6, paddingHorizontal: 9, paddingVertical: 4, borderWidth: 1, borderColor: colors.accent + '40' }}>
+                    <Text style={{ color: colors.accent, fontSize: 11, fontWeight: '700' }}>Z→A</Text>
                   </TouchableOpacity>
                   <TouchableOpacity onPress={reverseOrder}
-                    style={{ backgroundColor: '#F1F5F9', borderRadius: 6, paddingHorizontal: 9, paddingVertical: 4 }}>
-                    <Text style={{ color: '#475569', fontSize: 11, fontWeight: '700' }}>↕ উল্টান</Text>
+                    style={{ backgroundColor: colors.progressBg, borderRadius: 6, paddingHorizontal: 9, paddingVertical: 4 }}>
+                    <Text style={{ color: colors.textSub, fontSize: 11, fontWeight: '700' }}>↕ উল্টান</Text>
                   </TouchableOpacity>
                 </View>
               </View>
 
               {draggingIdx !== null && (
-                <View style={{ backgroundColor: '#EFF6FF', borderRadius: 8, padding: 8, marginBottom: 8, borderWidth: 1, borderColor: COLOR + '40' }}>
-                  <Text style={{ color: COLOR, fontSize: 11, fontWeight: '600', textAlign: 'center' }}>
+                <View style={{ backgroundColor: colors.accent + '18', borderRadius: 8, padding: 8, marginBottom: 8, borderWidth: 1, borderColor: colors.accent + '40' }}>
+                  <Text style={{ color: colors.accent, fontSize: 11, fontWeight: '600', textAlign: 'center' }}>
                     ⠿ টেনে নিন — ছেড়ে দিলে সরে যাবে
                   </Text>
                 </View>
@@ -278,12 +281,12 @@ export default function MergeScreen() {
                   .onFinalize(() => { setDraggingIdx(null); setHoverIdx(null); setScrollEnabled(true); });
 
                 return (
-                  <View key={i} style={{
+                  <View key={f.uri + '-' + i} style={{
                     flexDirection: 'row', alignItems: 'center',
-                    backgroundColor: isDragging ? COLOR + '12' : isHover ? '#EDE9FE' : '#F8FAFC',
+                    backgroundColor: isDragging ? COLOR + '12' : isHover ? COLOR + '18' : colors.card,
                     borderRadius: 8, padding: 10, marginBottom: 6,
                     borderWidth: isHover ? 2 : 1,
-                    borderColor: isDragging ? COLOR : isHover ? COLOR : '#E2E8F0',
+                    borderColor: isDragging ? COLOR : isHover ? COLOR : colors.cardBorder,
                     elevation: isDragging ? 4 : 1,
                   }}>
                     <GestureDetector gesture={dragGesture}>
@@ -295,7 +298,7 @@ export default function MergeScreen() {
                       <Text style={{ color: '#fff', fontSize: 11, fontWeight: '800' }}>{i + 1}</Text>
                     </View>
                     <View style={{ flex: 1, marginRight: 6 }}>
-                      <Text style={{ fontSize: 13, color: '#334155', fontWeight: '600' }} numberOfLines={1}>{f.name}</Text>
+                      <Text style={{ fontSize: 13, color: colors.text, fontWeight: '600' }} numberOfLines={1}>{f.name}</Text>
                       <View style={{ flexDirection: 'row', gap: 8, marginTop: 2 }}>
                         {f.encrypted && (
                           <TouchableOpacity onPress={() => unlockFile(f)}
@@ -307,7 +310,7 @@ export default function MergeScreen() {
                           <Text style={{ fontSize: 11, color: COLOR }}>{f.pageCount} পেজ</Text>
                         )}
                         {f.size !== undefined && (
-                          <Text style={{ fontSize: 11, color: '#94A3B8' }}>{formatBytes(f.size)}</Text>
+                          <Text style={{ fontSize: 11, color: colors.textMuted }}>{formatBytes(f.size)}</Text>
                         )}
                       </View>
                     </View>
@@ -330,7 +333,7 @@ export default function MergeScreen() {
               })}
 
               {files.length > 1 && (
-                <Text style={{ fontSize: 11, color: '#94A3B8', textAlign: 'center', marginTop: 4 }}>
+                <Text style={{ fontSize: 11, color: colors.textMuted, textAlign: 'center', marginTop: 4 }}>
                   ⠿ আইকন ধরে টানুন বা ↑↓ বাটন দিয়ে ক্রম বদলান
                 </Text>
               )}
@@ -340,8 +343,8 @@ export default function MergeScreen() {
           <SectionCard>
             <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
               <View style={{ flex: 1, marginRight: 12 }}>
-                <Text style={[S.label, { marginBottom: 2 }]}>Merge শেষে রং উল্টানো</Text>
-                <Text style={{ fontSize: 12, color: '#94A3B8' }}>সব পেজের রং ইনভার্ট করবে (Difference blend)</Text>
+                <Text style={[ts.label, { marginBottom: 2 }]}>Merge শেষে রং উল্টানো</Text>
+                <Text style={{ fontSize: 12, color: colors.textMuted }}>সব পেজের রং ইনভার্ট করবে (Difference blend)</Text>
               </View>
               <Switch
                 value={invertColors}
@@ -353,8 +356,8 @@ export default function MergeScreen() {
           </SectionCard>
 
           {files.length >= 2 && (
-            <TouchableOpacity style={[S.actionBtn, { backgroundColor: COLOR }]} onPress={process}>
-              <Text style={S.actionBtnText}>Merge করুন ({files.length}টি ফাইল{invertColors ? ' + Invert' : ''})</Text>
+            <TouchableOpacity style={[ts.actionBtn, { backgroundColor: COLOR }]} onPress={process}>
+              <Text style={ts.actionBtnText}>Merge করুন ({files.length}টি ফাইল{invertColors ? ' + Invert' : ''})</Text>
             </TouchableOpacity>
           )}
         </>
@@ -362,3 +365,4 @@ export default function MergeScreen() {
     </ScrollView>
   );
 }
+

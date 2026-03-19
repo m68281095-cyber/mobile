@@ -2,11 +2,11 @@ import { router } from 'expo-router';
 import React, { useState, useRef } from 'react';
 import { View, Text, TouchableOpacity, ScrollView, Alert, StyleSheet } from 'react-native';
 import * as DocumentPicker from 'expo-document-picker';
-import * as FileSystem from 'expo-file-system/legacy';
-import { documentDirectory, EncodingType } from 'expo-file-system/legacy';
-import * as PDFLib from 'pdf-lib';
+import * as FileSystem from 'expo-file-system';
+import * as Sharing from 'expo-sharing';
+import { PDFDocument, EncryptedPDFError } from 'pdf-lib';
 import {
-  ProgressView, ResultView, ErrorView, FilePicker, SectionCard, saveAndShare, saveToCache, usePreloadedFile,
+  ProgressView, ResultView, ErrorView, FilePicker, SectionCard, useToolStyles, usePreloadedFile, readFileAsUint8Array, saveFile, ToolState,
 } from '@/components/ToolShell';
 import { useTheme } from '@/context/ThemeContext';
 import PasswordModal from '@/components/PasswordModal';
@@ -46,14 +46,15 @@ export default function BookletScreen() {
   const { setContinueFile } = useContinue();
   const { colors } = useTheme();
   const countPages = usePdfjsPageCount();
+  const ts = useToolStyles();
 
   const [file, setFile] = useState<{ name: string; uri: string; pageCount?: number } | null>(null);
   const [bookletType, setBookletType] = useState('saddle');
-  const [phase, setPhase] = useState<'idle' | 'processing' | 'result' | 'error'>('idle');
+  const [phase, setPhase] = useState<ToolState>('idle');
   const [progress, setProgress] = useState(0);
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
-  const [outB64, setOutB64] = useState('');
+  const [outUri, setOutUri] = useState<string | null>(null);
   const [outName, setOutName] = useState('');
   const [showPasswordModal, setShowPasswordModal] = useState(false);
   const [passwordError, setPasswordError] = useState('');
@@ -63,7 +64,7 @@ export default function BookletScreen() {
   const loadFile = async (uri: string, name: string) => {
     let pageCount: number | undefined;
     try {
-      const bytes = await FileSystem.readAsStringAsync(uri, { encoding: EncodingType.Base64 });
+      const bytes = await readFileAsUint8Array(uri);
       const password = getPassword(name);
       pageCount = await countPages(bytes, password);
     } catch (e: any) {
@@ -96,7 +97,7 @@ export default function BookletScreen() {
     const name = pendingName.current;
     if (!uri || !name) return;
     try {
-      const bytes = await FileSystem.readAsStringAsync(uri, { encoding: EncodingType.Base64 });
+      const bytes = await readFileAsUint8Array(uri);
       const pageCount = await countPages(bytes, pwd);
       setPassword(name, pwd);
       setFile({ name, uri, pageCount });
@@ -111,11 +112,16 @@ export default function BookletScreen() {
   };
 
   const handleEditMore = async () => {
-    try {
-      const path = await saveToCache(outB64, outName);
-      setContinueFile({ name: outName, uri: path });
+    if (outUri) {
+      setContinueFile({ name: outName, uri: outUri });
       router.push('/');
-    } catch (e: any) { Alert.alert('ত্রুটি', e.message); }
+    }
+  };
+
+  const onShare = async () => {
+    if (outUri) {
+      await Sharing.shareAsync(outUri, { mimeType: 'application/pdf' });
+    }
   };
 
   const process = async () => {
@@ -123,11 +129,11 @@ export default function BookletScreen() {
     setPhase('processing'); setProgress(5); setStatus('PDF লোড হচ্ছে...');
     try {
       await new Promise(r => setTimeout(r, 0));
-      const bytes = await FileSystem.readAsStringAsync(file.uri, { encoding: EncodingType.Base64 });
+      const bytes = await readFileAsUint8Array(file.uri);
       const password = getPassword(file.name);
-      const src = await PDFLib.PDFDocument.load(bytes, password ? { password } as any : {});
+      const src = await PDFDocument.load(bytes, (password ? { password } : {}) as any);
       const n = src.getPageCount();
-      const out = await PDFLib.PDFDocument.create();
+      const out = await PDFDocument.create();
       const srcPages = src.getPages();
 
       setProgress(20); setStatus(`${n} পেজ থেকে Booklet তৈরি হচ্ছে...`);
@@ -153,7 +159,7 @@ export default function BookletScreen() {
             sheet.drawPage(e, { x: pw, y: 0, width: pw, height: ph });
           }
           const pct = 20 + Math.round(((i + 2) / order.length) * 65);
-          setProgress(pct);
+          setProgress(Math.min(85, pct));
           setStatus(`শীট ${Math.floor(i / 2) + 1}/${Math.floor(order.length / 2)} তৈরি হচ্ছে`);
           await new Promise(r => setTimeout(r, 0));
         }
@@ -169,18 +175,20 @@ export default function BookletScreen() {
       }
 
       setProgress(90); setStatus('সেভ হচ্ছে...'); await new Promise(r => setTimeout(r, 0));
-      const outBytes = await out.saveAsBase64();
+      const outBytes = await out.save();
       const name = `booklet_${file.name}`;
-      setOutB64(outBytes); setOutName(name);
+      const uri = await saveFile(outBytes, name);
+      setOutUri(uri); setOutName(name);
       setProgress(100); setStatus('সম্পন্ন!');
       setPhase('result');
     } catch (e: any) {
+      console.warn(e);
       setError(e.message || 'Booklet তৈরি করতে সমস্যা হয়েছে');
       setPhase('error');
     }
   };
 
-  const startOver = () => { setFile(null); setPhase('idle'); setProgress(0); setStatus(''); setError(''); };
+  const startOver = () => { setFile(null); setPhase('idle'); setProgress(0); setStatus(''); setError(''); setOutUri(null); };
 
   const selectedType = BOOKLET_TYPES.find(t => t.key === bookletType)!;
   const sheetCount = file?.pageCount ? Math.ceil(file.pageCount / 4) : null;
@@ -188,7 +196,7 @@ export default function BookletScreen() {
   const s = styles(colors);
 
   return (
-    <ScrollView style={s.container} contentContainerStyle={s.content}>
+    <ScrollView style={ts.container} contentContainerStyle={ts.content}>
       <PasswordModal
         visible={showPasswordModal}
         fileName={pendingName.current || file?.name || ''}
@@ -205,7 +213,7 @@ export default function BookletScreen() {
           subtitle="প্রিন্ট করে মাঝ থেকে ভাঁজ করুন"
           outputFileName={outName}
           onFileNameChange={setOutName}
-          onShare={() => saveAndShare(outB64, outName).catch(e => Alert.alert('ত্রুটি', e.message))}
+          onShare={onShare}
           onStartOver={startOver}
           onEditMore={handleEditMore}
           accentColor={COLOR}
@@ -215,7 +223,7 @@ export default function BookletScreen() {
 
       {phase === 'idle' && (
         <>
-          <Text style={s.desc}>প্রিন্ট করে ভাঁজ করলে বই হবে এমন PDF তৈরি করুন</Text>
+          <Text style={ts.desc}>প্রিন্ট করে ভাঁজ করলে বই হবে এমন PDF তৈরি করুন</Text>
           <FilePicker
             onPick={pickFile}
             color={COLOR}
@@ -290,8 +298,8 @@ export default function BookletScreen() {
           </View>
 
           {file && (
-            <TouchableOpacity style={[s.actionBtn, { backgroundColor: COLOR }]} onPress={process}>
-              <Text style={s.actionBtnText}>Booklet তৈরি করুন</Text>
+            <TouchableOpacity style={[ts.actionBtn, { backgroundColor: COLOR }]} onPress={process}>
+              <Text style={ts.actionBtnText}>Booklet তৈরি করুন</Text>
             </TouchableOpacity>
           )}
         </>
@@ -301,10 +309,7 @@ export default function BookletScreen() {
 }
 
 const styles = (colors: any) => StyleSheet.create({
-  container: { flex: 1, backgroundColor: colors.bg },
-  content: { padding: 16, paddingBottom: 40 },
-  desc: { fontSize: 14, color: colors.textSub, marginBottom: 16, lineHeight: 20 },
-  label: { fontSize: 13, fontWeight: '700', color: colors.label, marginBottom: 10 },
+  label: { fontSize: 13, fontWeight: '700', color: colors.text, marginBottom: 10 },
   typeRow: {
     flexDirection: 'row', alignItems: 'flex-start', padding: 12,
     borderRadius: 10, borderWidth: 1.5, marginBottom: 8,
@@ -317,6 +322,5 @@ const styles = (colors: any) => StyleSheet.create({
     borderRadius: 10, padding: 12, borderLeftWidth: 3,
     backgroundColor: COLOR + '10', marginBottom: 12,
   },
-  actionBtn: { padding: 16, borderRadius: 12, alignItems: 'center', marginTop: 8, marginBottom: 20 },
-  actionBtnText: { fontSize: 16, fontWeight: '700', color: '#FFFFFF' },
 });
+

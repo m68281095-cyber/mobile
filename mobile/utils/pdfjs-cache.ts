@@ -1,4 +1,4 @@
-import * as FileSystem from 'expo-file-system/legacy';
+import * as FileSystem from 'expo-file-system';
 
 const PDFJS_CDN = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
 const PDFJS_FILENAME = 'pdfjs_3_11_174_cached.js';
@@ -22,7 +22,7 @@ let _downloadPromise: Promise<void> | null = null;
 
 export function preloadPdfjsInBackground(): void {
   if (_downloadPromise) return;
-  _downloadPromise = ensurePdfjsCached().catch(() => {
+  _downloadPromise = ensurePdfjsCached().then(() => {}).catch(() => {
     _downloadPromise = null;
   });
 }
@@ -44,7 +44,7 @@ export async function ensurePdfjsCached(
       PDFJS_CDN,
       tmp,
       {},
-      (prog) => {
+      (prog: FileSystem.DownloadProgressData) => {
         const total = prog.totalBytesExpectedToWrite;
         if (total > 0) {
           onProgress?.(prog.totalBytesWritten / total);
@@ -73,13 +73,21 @@ export async function ensurePdfjsCached(
 }
 
 export async function buildAndSaveRenderHtml(
-  pdfBase64: string,
+  pdfUri: string,
   format: 'jpeg' | 'png',
   password: string,
 ): Promise<string> {
   const htmlPath = FileSystem.documentDirectory! + 'pdf_render_current.html';
-  const safeB64 = pdfBase64.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
-  const safePass = password.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+
+  // XSS prevention & path cleanup
+  const sanitize = (s: string) =>
+    s.replace(/\\/g, '\\\\')
+      .replace(/'/g, "\\'")
+      .replace(/`/g, '\\`')
+      .replace(/<\/(script)/gi, '<\\/$1');
+
+  const safeUri = sanitize(pdfUri);
+  const safePass = sanitize(password);
   const mimeType = format === 'png' ? 'image/png' : 'image/jpeg';
   const quality = format === 'png' ? '' : ', 0.88';
 
@@ -98,41 +106,46 @@ export async function buildAndSaveRenderHtml(
       return;
     }
     pdfjsLib.GlobalWorkerOptions.workerSrc = '';
-    var b64 = '${safeB64}';
-    var binary = atob(b64);
-    var buf = new Uint8Array(binary.length);
-    for(var i = 0; i < binary.length; i++) buf[i] = binary.charCodeAt(i);
-
-    var loadOpts = { data: buf };
+    
     var pass = '${safePass}';
-    if(pass) loadOpts.password = pass;
-
-    var loadingTask = pdfjsLib.getDocument(loadOpts);
+    var loadingTask = pdfjsLib.getDocument({
+      url: '${safeUri}',
+      password: pass || undefined,
+      disableAutoFetch: true,
+      disableStream: true
+    });
+    
     var pdf = await loadingTask.promise;
     var numPages = pdf.numPages;
 
     window.ReactNativeWebView.postMessage(JSON.stringify({type:'init', numPages: numPages}));
 
-    for(var pageNum = 1; pageNum <= numPages; pageNum++) {
-      var page = await pdf.getPage(pageNum);
-      var viewport = page.getViewport({scale: 1.8});
-      var canvas = document.createElement('canvas');
-      var ctx = canvas.getContext('2d');
-      canvas.width = viewport.width;
-      canvas.height = viewport.height;
-      await page.render({canvasContext: ctx, viewport: viewport}).promise;
-      var dataUrl = canvas.toDataURL('${mimeType}'${quality});
-      window.ReactNativeWebView.postMessage(JSON.stringify({
-        type: 'page',
-        pageNum: pageNum,
-        numPages: numPages,
-        data: dataUrl
-      }));
-      canvas.width = 1; canvas.height = 1;
-      await new Promise(function(r){ setTimeout(r, 20); });
-    }
-
-    window.ReactNativeWebView.postMessage(JSON.stringify({type:'done'}));
+    window.renderPage = async function(pageNum) {
+      try {
+        var page = await pdf.getPage(pageNum);
+        var viewport = page.getViewport({scale: 1.8});
+        var canvas = document.createElement('canvas');
+        var ctx = canvas.getContext('2d');
+        canvas.width = viewport.width;
+        canvas.height = viewport.height;
+        await page.render({canvasContext: ctx, viewport: viewport}).promise;
+        var dataUrl = canvas.toDataURL('${mimeType}'${quality});
+        window.ReactNativeWebView.postMessage(JSON.stringify({
+          type: 'page',
+          pageNum: pageNum,
+          numPages: numPages,
+          data: dataUrl
+        }));
+        
+        // Cleanup memory
+        canvas.width = 1; 
+        canvas.height = 1;
+        ctx.clearRect(0,0,1,1);
+        page.cleanup();
+      } catch(e) {
+        window.ReactNativeWebView.postMessage(JSON.stringify({type:'error', message: String(e)}));
+      }
+    };
   } catch(e) {
     window.ReactNativeWebView.postMessage(JSON.stringify({type:'error', message: String(e)}));
   }

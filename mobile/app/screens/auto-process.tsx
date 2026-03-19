@@ -2,17 +2,17 @@ import { router } from 'expo-router';
 import React, { useState, useEffect } from 'react';
 import { View, Text, TouchableOpacity, ScrollView, Switch, TextInput, Alert, Modal } from 'react-native';
 import * as DocumentPicker from 'expo-document-picker';
-import * as FileSystem from 'expo-file-system/legacy';
-import { documentDirectory, EncodingType } from 'expo-file-system/legacy';
+import * as FileSystem from 'expo-file-system';
+import * as Sharing from 'expo-sharing'; 
 import * as PDFLib from 'pdf-lib';
 import {
-  ProgressView, ResultView, ErrorView, FilePicker, SectionCard, saveAndShare, saveToCache, useToolStyles, S, fromUint8Array, usePreloadedFile,
+  ProgressView, ResultView, ErrorView, FilePicker, SectionCard, useToolStyles, usePreloadedFile, readFileAsUint8Array, saveFile,
 } from '@/components/ToolShell';
 import { useTheme } from '@/context/ThemeContext';
 import { useContinue } from '@/context/ContinueContext';
 
 const COLOR = '#2563EB';
-const PRESET_FILE = documentDirectory + 'autopipeline_presets.json';
+const PRESET_FILE = FileSystem.documentDirectory + 'autopipeline_presets.json';
 
 type OpKey = 'compress' | 'rotate' | 'whiten' | 'invert' | 'contrast' | 'grayscale' | 'remove_pages' | 'rotate180' | 'rotate270' | 'metadata' | 'resize' | 'nup' | 'booklet' | 'repair';
 
@@ -93,7 +93,7 @@ export default function AutoProcessScreen() {
   const [progress, setProgress] = useState(0);
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
-  const [outB64, setOutB64] = useState('');
+  const [outUri, setOutUri] = useState<string | null>(null);
   const [outName, setOutName] = useState('');
   const [viewTab, setViewTab] = useState<ViewTab>('pipeline');
   const [search, setSearch] = useState('');
@@ -106,11 +106,10 @@ export default function AutoProcessScreen() {
   const { colors } = useTheme();
 
   const handleEditMore = async () => {
-    try {
-      const path = await saveToCache(outB64, outName);
-      setContinueFile({ name: outName, uri: path });
+    if (outUri) {
+      setContinueFile({ name: outName, uri: outUri });
       router.push('/');
-    } catch (e: any) { Alert.alert('ত্রুটি', e.message); }
+    }
   };
 
   const addLog = (msg: string) => setLogs((prev: string[]) => [...prev.slice(-30), msg]);
@@ -124,13 +123,13 @@ export default function AutoProcessScreen() {
         const json = await FileSystem.readAsStringAsync(PRESET_FILE);
         setPresets(JSON.parse(json));
       }
-    } catch {}
+    } catch (e) { console.warn('loadPresets failed:', e); }
   };
 
   const savePresetsToFile = async (p: Preset[]) => {
     try {
       await FileSystem.writeAsStringAsync(PRESET_FILE, JSON.stringify(p));
-    } catch {}
+    } catch (e) { console.warn('savePresetsToFile failed:', e); }
   };
 
   const saveCurrentAsPreset = async () => {
@@ -230,7 +229,7 @@ export default function AutoProcessScreen() {
     addLog('[শুরু] Pipeline চলছে...');
     try {
       await new Promise(r => setTimeout(r as any, 0));
-      const bytes = await FileSystem.readAsStringAsync(file.uri, { encoding: EncodingType.Base64 });
+      const bytes = await readFileAsUint8Array(file.uri);
       let doc = await PDFLib.PDFDocument.load(bytes, { ignoreEncryption: true, updateMetadata: false });
       let pages = doc.getPages();
       let total = pages.length;
@@ -295,14 +294,17 @@ export default function AutoProcessScreen() {
           addLog(`[2-Up] ${total} শিট তৈরি হয়েছে`);
         } else if (step.key === 'booklet') {
           const bookletDoc = await PDFLib.PDFDocument.create();
-          const padded = total % 4 !== 0 ? [...Array.from({length: total}, (_,i)=>i), ...Array(4 - total % 4).fill(-1)] : Array.from({length: total}, (_,i)=>i);
-          const sheets = padded.length / 2;
+          const paddedCount = total % 4 !== 0 ? total + (4 - total % 4) : total;
+          const padded = Array.from({length: paddedCount}, (_, i) => i < total ? i : -1);
+          const sheetCount = paddedCount / 4;
           const bookletOrder: number[] = [];
-          for (let i = 0; i < sheets / 2; i++) {
-            bookletOrder.push(padded[padded.length - 1 - i]);
-            bookletOrder.push(padded[i * 2]);
-            bookletOrder.push(padded[i * 2 + 1]);
-            bookletOrder.push(padded[padded.length - 2 - i]);
+          for (let s = 0; s < sheetCount; s++) {
+            // Front side: last - s, s*2
+            bookletOrder.push(padded[paddedCount - 1 - s * 2]);
+            bookletOrder.push(padded[s * 2]);
+            // Back side: s*2 + 1, last - s*2 - 1
+            bookletOrder.push(padded[s * 2 + 1]);
+            bookletOrder.push(padded[paddedCount - 2 - s * 2]);
           }
           for (let si = 0; si < bookletOrder.length; si += 2) {
             const A4_L_W = 841.89, A4_L_H = 595.28;
@@ -345,9 +347,9 @@ export default function AutoProcessScreen() {
           for (let i = 0; i < total; i++) {
             const p = pages[i];
             const { width, height } = p.getSize();
-            if (step.key === 'rotate') p.setRotation(PDFLib.degrees(90));
-            else if (step.key === 'rotate180') p.setRotation(PDFLib.degrees(180));
-            else if (step.key === 'rotate270') p.setRotation(PDFLib.degrees(270));
+            if (step.key === 'rotate') p.setRotation(PDFLib.degrees((p.getRotation().angle + 90) % 360));
+            else if (step.key === 'rotate180') p.setRotation(PDFLib.degrees((p.getRotation().angle + 180) % 360));
+            else if (step.key === 'rotate270') p.setRotation(PDFLib.degrees((p.getRotation().angle + 270) % 360));
             else if (step.key === 'whiten') p.drawRectangle({ x: 0, y: 0, width, height, color: PDFLib.rgb(1, 1, 1), opacity: 0.3 });
             else if (step.key === 'invert') p.drawRectangle({ x: 0, y: 0, width, height, color: PDFLib.rgb(0, 0, 0), blendMode: 'Difference' as any });
             else if (step.key === 'contrast') p.drawRectangle({ x: 0, y: 0, width, height, color: PDFLib.rgb(0, 0, 0), opacity: 0.12 });
@@ -365,9 +367,9 @@ export default function AutoProcessScreen() {
       await new Promise(r => setTimeout(r as any, 0));
       const useStreams = activeSteps.some((s: PipelineStep) => s.key === 'compress');
       const outBytes = await doc.save({ useObjectStreams: useStreams });
-      const out = fromUint8Array(outBytes);
-      const name = `auto_${file.name}`;
-      setOutB64(out); setOutName(name);
+      const name = `auto_${file.name.replace(/\.pdf$/i, '')}.pdf`;
+      const uri = await saveFile(outBytes, name);
+      setOutUri(uri); setOutName(name);
       setProgress(100); setStatus('সম্পন্ন!');
       addLog('[সম্পন্ন] Pipeline সফলভাবে সম্পন্ন হয়েছে!');
       setPhase('result');
@@ -378,14 +380,14 @@ export default function AutoProcessScreen() {
     }
   };
 
-  const startOver = () => { setFile(null); setPhase('idle'); setProgress(0); setStatus(''); setError(''); };
+  const startOver = () => { setFile(null); setPhase('idle'); setProgress(0); setStatus(''); setError(''); setOutUri(null); };
 
   return (
     <ScrollView style={ts.container} contentContainerStyle={ts.content}>
       {phase === 'processing' && <ProgressView progress={progress} statusText={status} label="Pipeline চলছে..." accentColor={COLOR} logs={logs} />}
       {phase === 'result' && (
         <ResultView title="Pipeline সম্পন্ন!" outputFileName={outName} onFileNameChange={setOutName}
-          onShare={() => saveAndShare(outB64, outName).catch(e => Alert.alert('ত্রুটি', e.message))}
+          onShare={() => Sharing.shareAsync(outUri!, { mimeType: 'application/pdf' }).catch((e: any) => Alert.alert('ত্রুটি', e.message))}
           onStartOver={startOver} onEditMore={handleEditMore} accentColor={COLOR} />
       )}
       {phase === 'error' && <ErrorView message={error} onRetry={process} onStartOver={startOver} />}
@@ -403,11 +405,11 @@ export default function AutoProcessScreen() {
             <View style={{ flexDirection: 'row', gap: 8 }}>
               <TouchableOpacity
                 onPress={() => setShowPresetsPanel(!showPresetsPanel)}
-                style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: '#EFF6FF', borderRadius: 8, paddingHorizontal: 10, paddingVertical: 6, gap: 4, borderWidth: 1, borderColor: '#BFDBFE' }}
+                style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: colors.card, borderRadius: 8, paddingHorizontal: 10, paddingVertical: 6, gap: 4, borderWidth: 1, borderColor: colors.cardBorder }}
                 activeOpacity={0.7}
               >
-                <Text style={{ color: COLOR, fontSize: 12 }}>📋</Text>
-                <Text style={{ color: COLOR, fontSize: 12, fontWeight: '700' }}>Presets {presets.length > 0 ? `(${presets.length})` : ''}</Text>
+                <Text style={{ color: colors.accent, fontSize: 12 }}>📋</Text>
+                <Text style={{ color: colors.accent, fontSize: 12, fontWeight: '700' }}>Presets {presets.length > 0 ? `(${presets.length})` : ''}</Text>
               </TouchableOpacity>
               <TouchableOpacity
                 onPress={() => setShowPresetModal(true)}
@@ -422,27 +424,27 @@ export default function AutoProcessScreen() {
           {/* Presets Panel */}
           {showPresetsPanel && (
             <SectionCard style={{ marginBottom: 8 }}>
-              <Text style={S.label}>সেভ করা Presets</Text>
+              <Text style={ts.label}>সেভ করা Presets</Text>
               {presets.length === 0 ? (
                 <Text style={{ color: '#94A3B8', fontSize: 12, textAlign: 'center', paddingVertical: 12 }}>
                   কোনো preset সেভ করা হয়নি। উপরের "💾 সেভ" বাটন ব্যবহার করুন।
                 </Text>
               ) : presets.map((preset: Preset) => (
                 <View key={preset.name} style={{ flexDirection: 'row', alignItems: 'center', paddingVertical: 8,
-                  borderBottomWidth: 1, borderBottomColor: '#F1F5F9' }}>
+                  borderBottomWidth: 1, borderBottomColor: colors.cardBorder }}>
                   <View style={{ flex: 1 }}>
-                    <Text style={{ fontSize: 14, fontWeight: '700', color: '#334155' }}>{preset.name}</Text>
-                    <Text style={{ fontSize: 11, color: '#94A3B8' }}>
+                    <Text style={{ fontSize: 14, fontWeight: '700', color: colors.text }}>{preset.name}</Text>
+                    <Text style={{ fontSize: 11, color: colors.textMuted }}>
                       {preset.steps.filter((s: PipelineStep) => s.enabled).length}টি চালু • {preset.steps.length}টি মোট ধাপ
                     </Text>
                   </View>
                   <TouchableOpacity onPress={() => loadPreset(preset)}
-                    style={{ backgroundColor: COLOR + '18', borderRadius: 8, paddingHorizontal: 10, paddingVertical: 5, marginRight: 6 }}>
-                    <Text style={{ color: COLOR, fontSize: 12, fontWeight: '700' }}>লোড</Text>
+                    style={{ backgroundColor: colors.accent + '18', borderRadius: 8, paddingHorizontal: 10, paddingVertical: 5, marginRight: 6 }}>
+                    <Text style={{ color: colors.accent, fontSize: 12, fontWeight: '700' }}>লোড</Text>
                   </TouchableOpacity>
                   <TouchableOpacity onPress={() => deletePreset(preset.name)}
-                    style={{ backgroundColor: '#FEE2E2', borderRadius: 8, paddingHorizontal: 10, paddingVertical: 5 }}>
-                    <Text style={{ color: '#DC2626', fontSize: 12, fontWeight: '700' }}>মুছুন</Text>
+                    style={{ backgroundColor: colors.dangerBg, borderRadius: 8, paddingHorizontal: 10, paddingVertical: 5 }}>
+                    <Text style={{ color: colors.danger, fontSize: 12, fontWeight: '700' }}>মুছুন</Text>
                   </TouchableOpacity>
                 </View>
               ))}
@@ -450,20 +452,20 @@ export default function AutoProcessScreen() {
           )}
 
           {/* Tab: Pipeline / Add */}
-          <View style={{ flexDirection: 'row', backgroundColor: '#F1F5F9', borderRadius: 12, padding: 4, marginBottom: 10 }}>
+          <View style={{ flexDirection: 'row', backgroundColor: colors.progressBg, borderRadius: 12, padding: 4, marginBottom: 10 }}>
             <TouchableOpacity onPress={() => setViewTab('pipeline')}
               style={{ flex: 1, paddingVertical: 9, borderRadius: 9, alignItems: 'center',
-                backgroundColor: viewTab === 'pipeline' ? '#fff' : 'transparent', elevation: viewTab === 'pipeline' ? 2 : 0 }}
+                backgroundColor: viewTab === 'pipeline' ? colors.card : 'transparent', elevation: viewTab === 'pipeline' ? 2 : 0 }}
               activeOpacity={0.7}>
-              <Text style={{ fontSize: 13, fontWeight: '700', color: viewTab === 'pipeline' ? COLOR : '#64748B' }}>
+              <Text style={{ fontSize: 13, fontWeight: '700', color: viewTab === 'pipeline' ? colors.accent : colors.textSub }}>
                 ⚙️ Pipeline ({pipeline.length})
               </Text>
             </TouchableOpacity>
             <TouchableOpacity onPress={() => setViewTab('add')}
               style={{ flex: 1, paddingVertical: 9, borderRadius: 9, alignItems: 'center',
-                backgroundColor: viewTab === 'add' ? '#fff' : 'transparent', elevation: viewTab === 'add' ? 2 : 0 }}
+                backgroundColor: viewTab === 'add' ? colors.card : 'transparent', elevation: viewTab === 'add' ? 2 : 0 }}
               activeOpacity={0.7}>
-              <Text style={{ fontSize: 13, fontWeight: '700', color: viewTab === 'add' ? COLOR : '#64748B' }}>
+              <Text style={{ fontSize: 13, fontWeight: '700', color: viewTab === 'add' ? colors.accent : colors.textSub }}>
                 ➕ যোগ করুন
               </Text>
             </TouchableOpacity>
@@ -475,8 +477,8 @@ export default function AutoProcessScreen() {
               {pipeline.length === 0 ? (
                 <View style={{ paddingVertical: 24, alignItems: 'center' }}>
                   <Text style={{ fontSize: 32, marginBottom: 8 }}>📭</Text>
-                  <Text style={{ color: '#94A3B8', fontSize: 14, fontWeight: '700' }}>Pipeline খালি</Text>
-                  <Text style={{ color: '#CBD5E1', fontSize: 12, marginTop: 4 }}>"যোগ করুন" ট্যাবে গিয়ে অপারেশন যোগ করুন</Text>
+                  <Text style={{ color: colors.textSub, fontSize: 14, fontWeight: '700' }}>Pipeline খালি</Text>
+                  <Text style={{ color: colors.textMuted, fontSize: 12, marginTop: 4 }}>"যোগ করুন" ট্যাবে গিয়ে অপারেশন যোগ করুন</Text>
                 </View>
               ) : (
                 pipeline.map((step: PipelineStep, idx: number) => {
@@ -485,12 +487,12 @@ export default function AutoProcessScreen() {
                   return (
                     <View key={`${step.key}-${idx}`}>
                       <View style={{ flexDirection: 'row', alignItems: 'center', paddingVertical: 10,
-                        borderBottomWidth: idx < pipeline.length - 1 ? 1 : 0, borderBottomColor: '#F1F5F9',
+                        borderBottomWidth: idx < pipeline.length - 1 ? 1 : 0, borderBottomColor: colors.cardBorder,
                         opacity: step.enabled ? 1 : 0.45 }}>
                         {/* Step number */}
-                        <View style={{ width: 26, height: 26, borderRadius: 13, backgroundColor: step.enabled ? COLOR + '18' : '#E2E8F0',
+                        <View style={{ width: 26, height: 26, borderRadius: 13, backgroundColor: step.enabled ? colors.accent + '18' : colors.progressBg,
                           alignItems: 'center', justifyContent: 'center', marginRight: 8 }}>
-                          <Text style={{ fontSize: 12, fontWeight: '800', color: step.enabled ? COLOR : '#94A3B8' }}>
+                          <Text style={{ fontSize: 12, fontWeight: '800', color: step.enabled ? colors.accent : colors.textMuted }}>
                             {idx + 1}
                           </Text>
                         </View>
@@ -498,47 +500,47 @@ export default function AutoProcessScreen() {
                         <Text style={{ fontSize: 16, marginRight: 8 }}>{op.icon}</Text>
                         {/* Info */}
                         <View style={{ flex: 1 }}>
-                          <Text style={{ fontSize: 13, fontWeight: '700', color: step.enabled ? '#334155' : '#94A3B8' }}>
+                          <Text style={{ fontSize: 13, fontWeight: '700', color: step.enabled ? colors.text : colors.textMuted }}>
                             {op.label}
                           </Text>
-                          <Text style={{ fontSize: 11, color: '#94A3B8' }}>{op.desc}</Text>
+                          <Text style={{ fontSize: 11, color: colors.textMuted }}>{op.desc}</Text>
                         </View>
                         {/* Controls */}
                         <View style={{ flexDirection: 'row', gap: 4, alignItems: 'center' }}>
                           {/* Up/Down arrows */}
                           <View style={{ flexDirection: 'column', gap: 2 }}>
                             <TouchableOpacity onPress={() => moveStep(idx, 'up')} disabled={idx === 0}
-                              style={{ width: 24, height: 20, borderRadius: 4, backgroundColor: idx === 0 ? '#F1F5F9' : '#E2E8F0',
+                              style={{ width: 24, height: 20, borderRadius: 4, backgroundColor: idx === 0 ? colors.progressBg : colors.cardBorder,
                                 alignItems: 'center', justifyContent: 'center' }}>
-                              <Text style={{ fontSize: 10, color: idx === 0 ? '#CBD5E1' : '#475569' }}>▲</Text>
+                              <Text style={{ fontSize: 10, color: idx === 0 ? colors.textMuted : colors.textSub }}>▲</Text>
                             </TouchableOpacity>
                             <TouchableOpacity onPress={() => moveStep(idx, 'down')} disabled={idx === pipeline.length - 1}
-                              style={{ width: 24, height: 20, borderRadius: 4, backgroundColor: idx === pipeline.length - 1 ? '#F1F5F9' : '#E2E8F0',
+                              style={{ width: 24, height: 20, borderRadius: 4, backgroundColor: idx === pipeline.length - 1 ? colors.progressBg : colors.cardBorder,
                                 alignItems: 'center', justifyContent: 'center' }}>
-                              <Text style={{ fontSize: 10, color: idx === pipeline.length - 1 ? '#CBD5E1' : '#475569' }}>▼</Text>
+                              <Text style={{ fontSize: 10, color: idx === pipeline.length - 1 ? colors.textMuted : colors.textSub }}>▼</Text>
                             </TouchableOpacity>
                           </View>
                           <Switch value={step.enabled} onValueChange={() => toggleStep(idx)}
-                            trackColor={{ false: '#E2E8F0', true: COLOR }} thumbColor="#fff"
+                            trackColor={{ false: colors.cardBorder, true: colors.accent }} thumbColor="#fff"
                             style={{ transform: [{ scale: 0.8 }] }} />
                           <TouchableOpacity onPress={() => removeStep(idx)}
-                            style={{ width: 26, height: 26, borderRadius: 13, backgroundColor: '#FEE2E2',
+                            style={{ width: 26, height: 26, borderRadius: 13, backgroundColor: colors.dangerBg,
                               alignItems: 'center', justifyContent: 'center' }}>
-                            <Text style={{ color: '#DC2626', fontSize: 12 }}>✕</Text>
+                            <Text style={{ color: colors.danger, fontSize: 12 }}>✕</Text>
                           </TouchableOpacity>
                         </View>
                       </View>
                       {/* remove_pages config */}
                       {step.key === 'remove_pages' && step.enabled && (
-                        <View style={{ paddingVertical: 8, paddingHorizontal: 4, borderBottomWidth: 1, borderBottomColor: '#F1F5F9' }}>
-                          <Text style={{ fontSize: 12, color: '#475569', marginBottom: 6 }}>কোন পেজ মুছবেন? (যেমন: 1, 3-5, 8)</Text>
+                        <View style={{ paddingVertical: 8, paddingHorizontal: 4, borderBottomWidth: 1, borderBottomColor: colors.cardBorder }}>
+                          <Text style={{ fontSize: 12, color: colors.textSub, marginBottom: 6 }}>কোন পেজ মুছবেন? (যেমন: 1, 3-5, 8)</Text>
                           <TextInput
-                            style={{ borderWidth: 1, borderColor: '#BFDBFE', borderRadius: 8, paddingHorizontal: 12,
-                              paddingVertical: 8, fontSize: 14, color: '#1E293B', backgroundColor: '#F0F9FF' }}
+                            style={{ borderWidth: 1, borderColor: colors.inputBorder, borderRadius: 8, paddingHorizontal: 12,
+                              paddingVertical: 8, fontSize: 14, color: colors.text, backgroundColor: colors.input }}
                             value={removePageRange}
                             onChangeText={setRemovePageRange}
                             placeholder="1, 3-5, 8"
-                            placeholderTextColor="#94A3B8"
+                            placeholderTextColor={colors.textMuted}
                           />
                         </View>
                       )}
@@ -553,20 +555,22 @@ export default function AutoProcessScreen() {
           {viewTab === 'add' && (
             <>
               <TextInput
-                style={{ backgroundColor: '#fff', borderWidth: 1.5, borderColor: '#E2E8F0', borderRadius: 10,
-                  paddingHorizontal: 14, paddingVertical: 10, fontSize: 14, color: '#1E293B', marginBottom: 10 }}
+                style={{ backgroundColor: colors.input, borderWidth: 1.5, borderColor: colors.inputBorder, borderRadius: 10,
+                  paddingHorizontal: 14, paddingVertical: 10, fontSize: 14, color: colors.text, marginBottom: 10 }}
                 value={search}
                 onChangeText={setSearch}
                 placeholder="অপারেশন খুঁজুন..."
-                placeholderTextColor="#94A3B8"
+                placeholderTextColor={colors.textMuted}
               />
               {Object.keys(groupedOps).length === 0 ? (
-                <View style={{ backgroundColor: '#fff', borderRadius: 14, padding: 24, alignItems: 'center', marginBottom: 12 }}>
+                <View style={{ backgroundColor: colors.card, borderRadius: 14, padding: 24, alignItems: 'center', marginBottom: 12, borderColor: colors.cardBorder, borderWidth: 1 }}>
                   <Text style={{ fontSize: 32, marginBottom: 8 }}>✅</Text>
-                  <Text style={{ color: '#94A3B8', fontSize: 14, fontWeight: '700' }}>সব অপারেশন যোগ করা হয়েছে</Text>
+                  <Text style={{ color: colors.textMuted, fontSize: 14, fontWeight: '700' }}>সব অপারেশন যোগ করা হয়েছে</Text>
                 </View>
               ) : (
-                Object.entries(groupedOps).map(([category, ops]) => (
+                Object.keys(groupedOps).map((category: string) => {
+                  const ops = groupedOps[category];
+                  return (
                   <SectionCard key={category} style={{ marginBottom: 10 }}>
                     <Text style={{ fontSize: 12, fontWeight: '700', color: '#7C3AED', marginBottom: 8,
                       textTransform: 'uppercase', letterSpacing: 0.4 }}>
@@ -575,32 +579,33 @@ export default function AutoProcessScreen() {
                     {ops.map((op: Operation) => (
                       <TouchableOpacity key={op.key} onPress={() => addOperation(op.key)}
                         style={{ flexDirection: 'row', alignItems: 'center', paddingVertical: 10,
-                          borderBottomWidth: 1, borderBottomColor: '#F1F5F9' }}
+                          borderBottomWidth: 1, borderBottomColor: colors.cardBorder }}
                         activeOpacity={0.7}>
                         <Text style={{ fontSize: 18, marginRight: 10 }}>{op.icon}</Text>
                         <View style={{ flex: 1 }}>
-                          <Text style={{ fontSize: 13, fontWeight: '700', color: '#334155' }}>{op.label}</Text>
-                          <Text style={{ fontSize: 11, color: '#94A3B8' }}>{op.desc}</Text>
+                          <Text style={{ fontSize: 13, fontWeight: '700', color: colors.text }}>{op.label}</Text>
+                          <Text style={{ fontSize: 11, color: colors.textMuted }}>{op.desc}</Text>
                         </View>
-                        <View style={{ backgroundColor: COLOR + '18', borderRadius: 8, paddingHorizontal: 10, paddingVertical: 5 }}>
-                          <Text style={{ color: COLOR, fontSize: 12, fontWeight: '700' }}>+ যোগ</Text>
+                        <View style={{ backgroundColor: colors.accent + '18', borderRadius: 8, paddingHorizontal: 10, paddingVertical: 5 }}>
+                          <Text style={{ color: colors.accent, fontSize: 12, fontWeight: '700' }}>+ যোগ</Text>
                         </View>
                       </TouchableOpacity>
                     ))}
                   </SectionCard>
-                ))
+                  );
+                })
               )}
             </>
           )}
 
           {/* Pipeline preview if on add tab */}
           {viewTab === 'pipeline' && activeCount > 0 && (
-            <View style={{ backgroundColor: '#EFF6FF', borderRadius: 10, padding: 12, marginBottom: 12, borderWidth: 1, borderColor: '#BFDBFE' }}>
-              <Text style={{ color: '#1E40AF', fontSize: 12, fontWeight: '600', marginBottom: 4 }}>📋 চালু অপারেশনের ক্রম:</Text>
+            <View style={{ backgroundColor: colors.logBox, borderRadius: 10, padding: 12, marginBottom: 12, borderWidth: 1, borderColor: colors.cardBorder }}>
+              <Text style={{ color: colors.accent, fontSize: 12, fontWeight: '600', marginBottom: 4 }}>📋 চালু অপারেশনের ক্রম:</Text>
               {pipeline.filter((s: PipelineStep) => s.enabled).map((step: PipelineStep, i: number) => {
                 const op = getOpInfo(step.key);
                 return (
-                  <Text key={step.key} style={{ color: '#3B82F6', fontSize: 12, marginTop: 2 }}>
+                  <Text key={step.key} style={{ color: colors.textSub, fontSize: 12, marginTop: 2 }}>
                     {i + 1}. {op?.icon} {op?.label}
                   </Text>
                 );
@@ -622,27 +627,27 @@ export default function AutoProcessScreen() {
       {/* Save Preset Modal */}
       <Modal visible={showPresetModal} transparent animationType="fade" onRequestClose={() => setShowPresetModal(false)}>
         <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'center', alignItems: 'center', padding: 24 }}>
-          <View style={{ backgroundColor: '#fff', borderRadius: 16, padding: 24, width: '100%', maxWidth: 400 }}>
-            <Text style={{ fontSize: 18, fontWeight: '800', color: '#1E293B', marginBottom: 4 }}>💾 Preset সেভ করুন</Text>
-            <Text style={{ fontSize: 13, color: '#64748B', marginBottom: 16 }}>
+          <View style={{ backgroundColor: colors.card, borderColor: colors.cardBorder, borderWidth: 1, borderRadius: 16, padding: 24, width: '100%', maxWidth: 400 }}>
+            <Text style={{ fontSize: 18, fontWeight: '800', color: colors.text, marginBottom: 4 }}>💾 Preset সেভ করুন</Text>
+            <Text style={{ fontSize: 13, color: colors.textSub, marginBottom: 16 }}>
               বর্তমান {pipeline.length}টি ধাপের pipeline সেভ করুন
             </Text>
             <TextInput
-              style={{ borderWidth: 1.5, borderColor: '#BFDBFE', borderRadius: 8, paddingHorizontal: 12,
-                paddingVertical: 10, fontSize: 14, color: '#1E293B', backgroundColor: '#F0F9FF', marginBottom: 16 }}
+              style={{ borderWidth: 1.5, borderColor: colors.inputBorder, borderRadius: 8, paddingHorizontal: 12,
+                paddingVertical: 10, fontSize: 14, color: colors.text, backgroundColor: colors.input, marginBottom: 16 }}
               value={newPresetName}
               onChangeText={setNewPresetName}
               placeholder="Preset-এর নাম (যেমন: স্ট্যান্ডার্ড ক্লিনআপ)"
-              placeholderTextColor="#94A3B8"
+              placeholderTextColor={colors.textMuted}
               autoFocus
             />
             <View style={{ flexDirection: 'row', gap: 10 }}>
               <TouchableOpacity onPress={() => setShowPresetModal(false)}
-                style={{ flex: 1, paddingVertical: 12, borderRadius: 10, backgroundColor: '#F1F5F9', alignItems: 'center' }}>
-                <Text style={{ color: '#64748B', fontWeight: '700' }}>বাতিল</Text>
+                style={{ flex: 1, paddingVertical: 12, borderRadius: 10, backgroundColor: colors.progressBg, alignItems: 'center' }}>
+                <Text style={{ color: colors.textSub, fontWeight: '700' }}>বাতিল</Text>
               </TouchableOpacity>
               <TouchableOpacity onPress={saveCurrentAsPreset}
-                style={{ flex: 1, paddingVertical: 12, borderRadius: 10, backgroundColor: COLOR, alignItems: 'center' }}>
+                style={{ flex: 1, paddingVertical: 12, borderRadius: 10, backgroundColor: colors.accent, alignItems: 'center' }}>
                 <Text style={{ color: '#fff', fontWeight: '700' }}>সেভ করুন</Text>
               </TouchableOpacity>
             </View>
@@ -652,3 +657,4 @@ export default function AutoProcessScreen() {
     </ScrollView>
   );
 }
+

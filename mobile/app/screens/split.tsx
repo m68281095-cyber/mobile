@@ -2,12 +2,12 @@ import { router } from 'expo-router';
 import React, { useRef, useState } from 'react';
 import { View, Text, TouchableOpacity, ScrollView, Alert, TextInput, StyleSheet } from 'react-native';
 import * as DocumentPicker from 'expo-document-picker';
-import * as FileSystem from 'expo-file-system/legacy';
+import * as FileSystem from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
 import { PDFDocument, EncryptedPDFError } from 'pdf-lib';
 import JSZip from 'jszip';
 import {
-  ProgressView, ErrorView, FilePicker, SectionCard, ChipButton, useToolStyles, usePreloadedFile,
+  ProgressView, ErrorView, FilePicker, SectionCard, ChipButton, useToolStyles, usePreloadedFile, readFileAsUint8Array, saveFile, ResultView, ToolState,
 } from '@/components/ToolShell';
 import { useTheme } from '@/context/ThemeContext';
 import PasswordModal from '@/components/PasswordModal';
@@ -38,14 +38,13 @@ export default function SplitScreen() {
   const [pagesPerSplit, setPagesPerSplit] = useState('1');
   const [ranges, setRanges] = useState('');
   const [outputMode, setOutputMode] = useState<'separate' | 'zip'>('separate');
-  const [phase, setPhase] = useState<'idle' | 'processing' | 'result' | 'error'>('idle');
+  const [phase, setPhase] = useState<ToolState>('idle');
   const [progress, setProgress] = useState(0);
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
   const [partCount, setPartCount] = useState(0);
-  const [zipPath, setZipPath] = useState('');
-  const [firstPartPath, setFirstPartPath] = useState('');
-  const [firstPartName, setFirstPartName] = useState('');
+  const [outUri, setOutUri] = useState<string | null>(null);
+  const [outName, setOutName] = useState('');
 
   const [showPasswordModal, setShowPasswordModal] = useState(false);
   const [passwordError, setPasswordError] = useState('');
@@ -56,9 +55,11 @@ export default function SplitScreen() {
     setFile({ name, uri });
     setPhase('idle');
     try {
-      const bytes = await FileSystem.readAsStringAsync(uri, { encoding: FileSystem.EncodingType.Base64 });
+      const bytes = await readFileAsUint8Array(uri);
+      // countPages currently needs b64 for WebView-based counter
+      const b64 = await convertUint8ArrayToBase64(bytes);
       const password = getPassword(name);
-      setPageCount(await countPages(bytes, password));
+      setPageCount(await countPages(b64, password));
     } catch (e: any) {
       const emsg = (e?.message || '').toLowerCase();
       if (emsg.includes('password') || emsg.includes('encrypt')) {
@@ -84,8 +85,9 @@ export default function SplitScreen() {
     const name = pendingName.current;
     if (!uri || !name) return;
     try {
-      const b = await FileSystem.readAsStringAsync(uri, { encoding: FileSystem.EncodingType.Base64 });
-      const n = await countPages(b, pwd);
+      const bytes = await readFileAsUint8Array(uri);
+      const b64 = await convertUint8ArrayToBase64(bytes);
+      const n = await countPages(b64, pwd);
       setPassword(name, pwd);
       setPageCount(n);
       setShowPasswordModal(false);
@@ -102,7 +104,7 @@ export default function SplitScreen() {
     setPhase('processing'); setProgress(5); setStatus('PDF লোড হচ্ছে...');
     try {
       await new Promise(r => setTimeout(r, 0));
-      const bytes = await FileSystem.readAsStringAsync(file.uri, { encoding: FileSystem.EncodingType.Base64 });
+      const bytes = await readFileAsUint8Array(file.uri);
       const password = getPassword(file.name);
       const src = await PDFDocument.load(bytes, (password ? { password } : {}) as any);
       const total = src.getPageCount();
@@ -117,68 +119,83 @@ export default function SplitScreen() {
         }
       }
 
+      if (parts.length === 0) throw new Error('কোন ভ্যালিড রেঞ্জ পাওয়া যায়নি');
       setPartCount(parts.length);
-      const dir = FileSystem.documentDirectory!;
       const baseName = file.name.replace(/\.pdf$/i, '');
-      const partBytesArr: { name: string; b64: string }[] = [];
+
+      const zip = outputMode === 'zip' ? new JSZip() : null;
+      let firstPartUri = '';
+      let firstPartName = '';
 
       for (let i = 0; i < parts.length; i++) {
         setStatus(`Part ${i + 1}/${parts.length} তৈরি হচ্ছে`);
         setProgress(10 + Math.round((i / parts.length) * 70));
         await new Promise(r => setTimeout(r, 0));
+
         const part = await PDFDocument.create();
         const copied = await part.copyPages(src, parts[i]);
         copied.forEach((p: any) => part.addPage(p));
-        const partB64 = await part.saveAsBase64();
+        const partBytes = await part.save();
         const partFileName = `${baseName}_part${i + 1}.pdf`;
-        partBytesArr.push({ name: partFileName, b64: partB64 });
+
+        if (zip) {
+          zip.file(partFileName, partBytes);
+        } else {
+          const uri = await saveFile(partBytes, partFileName);
+          if (!firstPartUri) {
+            firstPartUri = uri;
+            firstPartName = partFileName;
+          }
+        }
       }
 
-      if (outputMode === 'zip') {
+      if (zip) {
         setStatus('ZIP ফাইল তৈরি হচ্ছে...');
         setProgress(85);
         await new Promise(r => setTimeout(r, 0));
-        const zip = new JSZip();
-        for (const { name, b64 } of partBytesArr) {
-          zip.file(name, b64, { base64: true });
-        }
-        const zipB64 = await zip.generateAsync({ type: 'base64', compression: 'DEFLATE', compressionOptions: { level: 6 } });
-        const zipFilePath = dir + `${baseName}_split.zip`;
-        await FileSystem.writeAsStringAsync(zipFilePath, zipB64, { encoding: FileSystem.EncodingType.Base64 });
-        setZipPath(zipFilePath);
-        setProgress(100); setStatus('সম্পন্ন!');
-        setPhase('result');
-        await Sharing.shareAsync(zipFilePath, { mimeType: 'application/zip' });
+        const zipContent = await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE', compressionOptions: { level: 6 } });
+        const name = `${baseName}_split.zip`;
+        const uri = await saveFile(zipContent, name);
+        setOutUri(uri); setOutName(name);
       } else {
-        let firstPath = '';
-        let firstName = '';
-        for (const { name, b64 } of partBytesArr) {
-          const partPath = dir + name;
-          await FileSystem.writeAsStringAsync(partPath, b64, { encoding: FileSystem.EncodingType.Base64 });
-          if (!firstPath) { firstPath = partPath; firstName = name; }
-        }
-        setFirstPartPath(firstPath);
-        setFirstPartName(firstName);
-        setProgress(100); setStatus('সম্পন্ন!');
-        setPhase('result');
-        if (firstPath) await Sharing.shareAsync(firstPath, { mimeType: 'application/pdf' });
+        setOutUri(firstPartUri);
+        setOutName(firstPartName);
       }
-    } catch (e: any) { setError(e.message || 'Split করতে সমস্যা হয়েছে'); setPhase('error'); }
+
+      setProgress(100); setStatus('সম্পন্ন!');
+      setPhase('result');
+
+      // Auto-share
+      if (outUri) {
+        const mime = outName.endsWith('.zip') ? 'application/zip' : 'application/pdf';
+        await Sharing.shareAsync(outUri, { mimeType: mime });
+      }
+    } catch (e: any) {
+      console.warn(e);
+      setError(e.message || 'Split করতে সমস্যা হয়েছে');
+      setPhase('error');
+    }
   };
 
   const handleEditMore = async () => {
-    const path = firstPartPath || zipPath;
-    const name = firstPartName || (file ? `${file.name.replace(/\.pdf$/i, '')}_split.zip` : 'split.zip');
-    if (path) {
-      setContinueFile({ name, uri: path });
+    if (outUri && !outName.endsWith('.zip')) {
+      setContinueFile({ name: outName, uri: outUri });
+      router.push('/');
+    } else {
+      Alert.alert('অসম্ভব', 'ZIP ফাইল এডিট করা যাবে না। অনুগ্রহ করে একটি PDF পার্ট ব্যবহার করুন।');
     }
-    router.push('/');
+  };
+
+  const onShare = async () => {
+    if (outUri) {
+      const mime = outName.endsWith('.zip') ? 'application/zip' : 'application/pdf';
+      await Sharing.shareAsync(outUri, { mimeType: mime });
+    }
   };
 
   const startOver = () => {
     setFile(null); setPageCount(0); setPhase('idle');
-    setProgress(0); setStatus(''); setError(''); setZipPath('');
-    setFirstPartPath(''); setFirstPartName('');
+    setProgress(0); setStatus(''); setError(''); setOutUri(null);
   };
 
   return (
@@ -194,43 +211,21 @@ export default function SplitScreen() {
       {phase === 'processing' && <ProgressView progress={progress} statusText={status} label="PDF Split হচ্ছে..." accentColor={COLOR} />}
 
       {phase === 'result' && (
-        <View style={{ alignItems: 'center', paddingVertical: 40, paddingHorizontal: 24 }}>
-          <View style={{ width: 72, height: 72, borderRadius: 36, backgroundColor: COLOR + '22', alignItems: 'center', justifyContent: 'center', marginBottom: 16 }}>
-            <Text style={{ fontSize: 32 }}>✓</Text>
-          </View>
-          <Text style={{ fontSize: 24, fontWeight: '800', color: colors.text, marginBottom: 6 }}>Split সম্পন্ন!</Text>
-          <Text style={{ fontSize: 14, color: colors.textSub, marginBottom: 20, textAlign: 'center' }}>
-            {partCount}টি PDF ফাইল তৈরি হয়েছে{outputMode === 'zip' ? ' এবং ZIP শেয়ার করা হয়েছে' : ' এবং প্রথমটি শেয়ার করা হয়েছে'}
-          </Text>
-          <View style={[spStyles.infoBox, { backgroundColor: COLOR + '14' }]}>
-            {outputMode === 'zip' ? (
-              <>
-                <Text style={{ fontSize: 20, marginBottom: 4 }}>📦</Text>
+        <ResultView title="Split সম্পন্ন!" outputFileName={outName} onFileNameChange={setOutName}
+          onShare={onShare} onStartOver={startOver} onEditMore={outName.endsWith('.zip') ? undefined : handleEditMore} accentColor={COLOR}
+          extraInfo={
+            <View style={[spStyles.infoBox, { backgroundColor: COLOR + '14', marginBottom: 12 }]}>
+              {outName.endsWith('.zip') ? (
                 <Text style={{ color: COLOR, fontSize: 13, textAlign: 'center' }}>
                   সব ফাইল একটি ZIP-এ প্যাক করা হয়েছে
                 </Text>
-                {!!zipPath && (
-                  <TouchableOpacity onPress={() => Sharing.shareAsync(zipPath, { mimeType: 'application/zip' })} style={[spStyles.reshareBtn, { borderColor: COLOR }]}>
-                    <Text style={{ color: COLOR, fontWeight: '700' }}>📤 ZIP আবার শেয়ার করুন</Text>
-                  </TouchableOpacity>
-                )}
-              </>
-            ) : (
-              <Text style={{ color: COLOR, fontSize: 13, textAlign: 'center' }}>
-                💡 সব পার্ট ডিভাইসের Documents ফোল্ডারে সেভ হয়েছে
-              </Text>
-            )}
-          </View>
-          <TouchableOpacity
-            style={[ts.actionBtn, { borderColor: COLOR + '55', borderWidth: 1.5, backgroundColor: colors.card, width: '100%', marginTop: 12 }]}
-            onPress={handleEditMore}
-          >
-            <Text style={{ color: COLOR, fontSize: 15, fontWeight: '700' }}>✏️  অন্য টুলে আরও সম্পাদনা করুন</Text>
-          </TouchableOpacity>
-          <TouchableOpacity style={[ts.actionBtn, { backgroundColor: COLOR, width: '100%', marginTop: 10 }]} onPress={startOver}>
-            <Text style={ts.actionBtnText}>↺  আবার শুরু করুন</Text>
-          </TouchableOpacity>
-        </View>
+              ) : (
+                <Text style={{ color: COLOR, fontSize: 13, textAlign: 'center' }}>
+                  💡 সব পার্ট ডিভাইসের ক্যাশে সেভ হয়েছে। প্রথম পার্টটি প্রিভিউ দেখাচ্ছে।
+                </Text>
+              )}
+            </View>
+          } />
       )}
 
       {phase === 'error' && <ErrorView message={error} onRetry={process} onStartOver={startOver} />}
@@ -242,7 +237,7 @@ export default function SplitScreen() {
           {file && pageCount > 0 && (
             <>
               <SectionCard>
-                <Text style={ts.label}>Split পদ্ধতি</Text>
+                <Text style={s.label}>Split পদ্ধতি</Text>
                 <View style={{ flexDirection: 'row', gap: 8 }}>
                   <ChipButton label="পেজ সংখ্যায়" active={mode === 'count'} color={COLOR} onPress={() => setMode('count')} />
                   <ChipButton label="নির্দিষ্ট রেঞ্জে" active={mode === 'range'} color={COLOR} onPress={() => setMode('range')} />
@@ -250,21 +245,21 @@ export default function SplitScreen() {
               </SectionCard>
 
               <SectionCard>
-                <Text style={ts.label}>আউটপুট ফরম্যাট</Text>
+                <Text style={s.label}>আউটপুট ফরম্যাট</Text>
                 <View style={{ flexDirection: 'row', gap: 8 }}>
                   <ChipButton label="📄 আলাদা PDF" active={outputMode === 'separate'} color={COLOR} onPress={() => setOutputMode('separate')} />
                   <ChipButton label="📦 একটি ZIP" active={outputMode === 'zip'} color={COLOR} onPress={() => setOutputMode('zip')} />
                 </View>
                 <Text style={{ fontSize: 11, color: colors.textSub, marginTop: 6 }}>
-                  {outputMode === 'zip' ? 'সব ভাগ একটি ZIP ফাইলে প্যাক হবে' : 'প্রতিটি ভাগ আলাদা PDF ফাইলে সেভ হবে'}
+                  {outputMode === 'zip' ? 'সব ভাগ একটি ZIP ফাইলে প্যাক হবে' : 'প্রতিটি ভাগ আলাদা PDF ফাইলে সেভ হবে (প্রথমটি প্রিভিউ দেখাবে)'}
                 </Text>
               </SectionCard>
 
               {mode === 'count' ? (
                 <SectionCard>
-                  <Text style={ts.label}>প্রতি ফাইলে কত পেজ?</Text>
+                  <Text style={s.label}>প্রতি ফাইলে কত পেজ?</Text>
                   <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
-                    {['1','2','3','5','10'].map(n => (
+                    {['1', '2', '3', '5', '10'].map(n => (
                       <ChipButton key={n} label={n} active={pagesPerSplit === n} color={COLOR} onPress={() => setPagesPerSplit(n)} />
                     ))}
                   </View>
@@ -276,7 +271,7 @@ export default function SplitScreen() {
                 </SectionCard>
               ) : (
                 <SectionCard>
-                  <Text style={ts.label}>পেজ রেঞ্জ (কমা দিয়ে আলাদা করুন)</Text>
+                  <Text style={s.label}>পেজ রেঞ্জ (কমা দিয়ে আলাদা করুন)</Text>
                   <Text style={{ color: colors.textSub, fontSize: 12, marginBottom: 8 }}>উদাহরণ: 1-3, 4-6, 7-{pageCount}</Text>
                   <TextInput
                     style={[spStyles.input, { borderColor: colors.inputBorder, color: colors.text, backgroundColor: colors.input }]}
@@ -297,8 +292,22 @@ export default function SplitScreen() {
   );
 }
 
+// Helper to convert Uint8Array to B64 for countPages (required by webview)
+async function convertUint8ArrayToBase64(uint8: Uint8Array): Promise<string> {
+  const CHUNK_SIZE = 0x8000;
+  let b64 = "";
+  for (let i = 0; i < uint8.length; i += CHUNK_SIZE) {
+    b64 += String.fromCharCode.apply(null, uint8.subarray(i, i + CHUNK_SIZE) as any);
+  }
+  return btoa(b64);
+}
+
+const s = StyleSheet.create({
+  label: { fontSize: 13, fontWeight: '700', marginBottom: 10 },
+});
+
 const spStyles = StyleSheet.create({
   input: { borderWidth: 1.5, borderRadius: 8, padding: 12, fontSize: 14, textAlign: 'center' },
   infoBox: { borderRadius: 12, padding: 16, width: '100%', alignItems: 'center' },
-  reshareBtn: { marginTop: 10, borderWidth: 1.5, borderRadius: 8, paddingHorizontal: 16, paddingVertical: 8 },
 });
+

@@ -8,6 +8,8 @@ import * as DocumentPicker from 'expo-document-picker';
 import * as ImagePicker from 'expo-image-picker';
 import Slider from '@react-native-community/slider';
 
+import * as FileSystem from 'expo-file-system';
+
 let Pdf: any = null;
 if (Platform.OS !== 'web') {
   Pdf = require('react-native-pdf').default;
@@ -15,8 +17,9 @@ if (Platform.OS !== 'web') {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '@/context/ThemeContext';
 import { useContinue } from '@/context/ContinueContext';
+import { usePdfjsPageCount } from '@/context/PdfjsPageCounterContext';
 
-type ViewMode = 'vertical' | 'horizontal' | 'book';
+type ViewMode = 'vertical' | 'horizontal';
 
 const VIEW_MODES: { id: ViewMode; icon: string; label: string }[] = [
   { id: 'vertical',   icon: '↕',  label: 'উল্লম্ব স্ক্রল' },
@@ -27,6 +30,8 @@ const VIEW_MODES: { id: ViewMode; icon: string; label: string }[] = [
 export default function PdfReaderScreen() {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
+  const { setContinueFile } = useContinue();
+  const countPages = usePdfjsPageCount();
 
   const [pdfUri, setPdfUri] = useState<string | null>(null);
   const [pdfFileName, setPdfFileName] = useState<string>('');
@@ -59,6 +64,13 @@ export default function PdfReaderScreen() {
         setPdfFileName(result.assets[0].name || 'document.pdf');
         setPdfUri(result.assets[0].uri);
         setPdfKey(k => k + 1);
+
+        FileSystem.readAsStringAsync(result.assets[0].uri, { encoding: FileSystem.EncodingType.Base64 })
+          .then(b64 => countPages(b64))
+          .then(n => {
+            if (n > 0) setTotalPages(n);
+          })
+          .catch(e => console.warn('Accurate page count failed:', e));
       }
     } catch (err) {
       console.error(err);
@@ -90,35 +102,18 @@ export default function PdfReaderScreen() {
   };
 
   const goToPrevPage = () => {
-    if (viewMode === 'book') {
-      const target = Math.max(1, currentPage - 2);
-      pdfRef.current?.setPage(target);
-      bookRightRef.current?.setPage(target + 1);
-      setCurrentPage(target);
-      setSliderValue(target);
-    } else {
-      if (currentPage > 1) pdfRef.current?.setPage(currentPage - 1);
-    }
+    if (currentPage > 1) pdfRef.current?.setPage(currentPage - 1);
   };
 
   const goToNextPage = () => {
     if (!totalPages) return;
-    if (viewMode === 'book') {
-      const target = Math.min(totalPages, currentPage + 2);
-      pdfRef.current?.setPage(target);
-      bookRightRef.current?.setPage(target + 1);
-      setCurrentPage(target);
-      setSliderValue(target);
-    } else {
-      if (currentPage < totalPages) pdfRef.current?.setPage(currentPage + 1);
-    }
+    if (currentPage < totalPages) pdfRef.current?.setPage(currentPage + 1);
   };
 
   const goToPageFromInput = () => {
     const page = parseInt(pageInputValue, 10);
     if (!isNaN(page) && totalPages && page >= 1 && page <= totalPages) {
       pdfRef.current?.setPage(page);
-      if (viewMode === 'book') bookRightRef.current?.setPage(page + 1);
     }
     setShowPageModal(false);
     setPageInputValue('');
@@ -136,22 +131,20 @@ export default function PdfReaderScreen() {
     // re-mount the PDF so horizontal/vertical switch takes effect
     setPdfKey(k => k + 1);
     setIsLoading(true);
-    setTotalPages(null);
+    // totalPages রিসেট করা হচ্ছে না — accurate count সংরক্ষণ করা হচ্ছে
   };
 
   const headerHeight = insets.top + 56;
   const readingPercent = totalPages ? Math.round((currentPage / totalPages) * 100) : 0;
 
-  const pdfProps = (isLeft = true) => ({
-    key: pdfKey + (isLeft ? 0 : 1000),
+  const pdfProps = () => ({
+    key: pdfKey,
     source: { uri: pdfUri!, cache: true },
-    fitPolicy: viewMode === 'book' ? 1 : viewMode === 'horizontal' ? 2 : 0,
-    horizontal: viewMode !== 'vertical',
-    enablePaging: viewMode !== 'vertical',
+    fitPolicy: viewMode === 'horizontal' ? 2 : 0,
+    horizontal: viewMode === 'horizontal',
+    enablePaging: viewMode === 'horizontal',
     trustAllCerts: false,
-    style: viewMode === 'book'
-      ? styles.pdfHalf
-      : [styles.pdf, { marginTop: headerHeight }],
+    style: [styles.pdf, { marginTop: headerHeight }],
   });
 
   return (
@@ -165,9 +158,9 @@ export default function PdfReaderScreen() {
           {viewMode !== 'book' && (
             <Pdf
               ref={pdfRef}
-              {...pdfProps(true)}
+              {...pdfProps()}
               onLoadComplete={(n: number) => {
-                setTotalPages(n);
+                setTotalPages(prev => prev || n);
                 setCurrentPage(1);
                 setSliderValue(1);
                 setIsLoading(false);
@@ -181,60 +174,7 @@ export default function PdfReaderScreen() {
             />
           )}
 
-          {/* ── Book mode: two pages side by side ── */}
-          {viewMode === 'book' && (
-            <View style={[styles.bookContainer, { marginTop: headerHeight }]}>
-              {/* Left page */}
-              <View style={styles.bookPage}>
-                <Pdf
-                  ref={pdfRef}
-                  key={pdfKey}
-                  source={{ uri: pdfUri, cache: true }}
-                  fitPolicy={1}
-                  horizontal={true}
-                  enablePaging={true}
-                  trustAllCerts={false}
-                  style={styles.pdfHalf}
-                  onLoadComplete={(n: number) => {
-                    setTotalPages(n);
-                    setCurrentPage(1);
-                    setSliderValue(1);
-                    setIsLoading(false);
-                  }}
-                  onPageChanged={(p: number) => {
-                    setCurrentPage(p);
-                    setSliderValue(p);
-                  }}
-                  onError={() => { setIsLoading(false); setPdfError(true); }}
-                  onPressLink={() => {}}
-                />
-                <View style={styles.bookOverlay} />
-              </View>
 
-              {/* Divider */}
-              <View style={[styles.bookDivider, { backgroundColor: colors.cardBorder }]} />
-
-              {/* Right page */}
-              <View style={styles.bookPage}>
-                <Pdf
-                  ref={bookRightRef}
-                  key={pdfKey + 1000}
-                  source={{ uri: pdfUri, cache: true }}
-                  fitPolicy={1}
-                  horizontal={true}
-                  enablePaging={true}
-                  trustAllCerts={false}
-                  page={2}
-                  style={styles.pdfHalf}
-                  onLoadComplete={() => {}}
-                  onPageChanged={() => {}}
-                  onError={() => {}}
-                  onPressLink={() => {}}
-                />
-                <View style={styles.bookOverlay} />
-              </View>
-            </View>
-          )}
 
           {/* ── Header Bar ── */}
           <View style={[styles.header, { paddingTop: insets.top, backgroundColor: colors.navHeader }]}>
@@ -245,7 +185,12 @@ export default function PdfReaderScreen() {
               {pdfFileName}
             </Text>
             <View style={styles.headerRight}>
-              <TouchableOpacity style={styles.headerIconBtn} onPress={() => router.push('/tools')}>
+              <TouchableOpacity style={styles.headerIconBtn} onPress={() => {
+                if (pdfUri && pdfFileName) {
+                  setContinueFile({ uri: pdfUri, name: pdfFileName });
+                }
+                router.push('/tools');
+              }}>
                 <Text style={styles.headerIcon}>🔧</Text>
               </TouchableOpacity>
               <TouchableOpacity
@@ -378,25 +323,23 @@ export default function PdfReaderScreen() {
                   onPress={() => { setPageInputValue(String(currentPage)); setShowPageModal(true); }}
                 >
                   <Text style={[styles.pageText, { color: colors.text }]}>
-                    {viewMode === 'book'
-                      ? `${currentPage}–${Math.min(currentPage + 1, totalPages)} / ${totalPages}`
-                      : `${currentPage} / ${totalPages}`}
+                    {`${currentPage} / ${totalPages}`}
                   </Text>
                 </TouchableOpacity>
 
                 <TouchableOpacity
                   style={[styles.pageNavBtn, {
-                    opacity: (viewMode === 'book' ? currentPage + 1 : currentPage) >= totalPages ? 0.3 : 1,
+                    opacity: currentPage >= totalPages ? 0.3 : 1,
                   }]}
                   onPress={goToNextPage}
-                  disabled={(viewMode === 'book' ? currentPage + 1 : currentPage) >= totalPages}
+                  disabled={currentPage >= totalPages}
                 >
                   <Text style={[styles.pageNavBtnText, { color: colors.accent }]}>পরের →</Text>
                 </TouchableOpacity>
               </View>
 
               {/* Slider */}
-              {totalPages > 1 && viewMode !== 'book' && (
+              {totalPages > 1 && (
                 <Slider
                   style={styles.slider}
                   minimumValue={1}
@@ -627,3 +570,4 @@ const styles = StyleSheet.create({
   modalBtn: { flex: 1, paddingVertical: 12, borderRadius: 10, alignItems: 'center' },
   modalBtnText: { fontSize: 15, fontWeight: '700' },
 });
+

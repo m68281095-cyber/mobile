@@ -1,14 +1,14 @@
 import { router } from 'expo-router';
 import React, { useRef, useState } from 'react';
-import { View, Text, TouchableOpacity, ScrollView, Alert } from 'react-native';
+import { View, Text, TouchableOpacity, ScrollView, Alert, StyleSheet } from 'react-native';
 import Slider from '@react-native-community/slider';
 import * as DocumentPicker from 'expo-document-picker';
-import * as FileSystem from 'expo-file-system/legacy';
+import * as Sharing from 'expo-sharing';
 import { PDFDocument, rgb, EncryptedPDFError } from 'pdf-lib';
 import {
-  ProgressView, ResultView, ErrorView, FilePicker, SectionCard, ChipButton,
-  saveAndShare, saveToCache, S, usePreloadedFile,
+  ProgressView, ResultView, ErrorView, FilePicker, SectionCard, useToolStyles, usePreloadedFile, readFileAsUint8Array, saveFile, ToolState,
 } from '@/components/ToolShell';
+import { useTheme } from '@/context/ThemeContext';
 import PasswordModal from '@/components/PasswordModal';
 import { usePassword } from '@/context/PasswordContext';
 import { useContinue } from '@/context/ContinueContext';
@@ -33,15 +33,17 @@ const TIPS = [
 export default function EnhanceContrastScreen() {
   const { getPassword, setPassword } = usePassword();
   const { setContinueFile } = useContinue();
+  const { colors } = useTheme();
   const countPages = usePdfjsPageCount();
+  const ts = useToolStyles();
 
   const [file, setFile] = useState<{ name: string; uri: string } | null>(null);
   const [opacity, setOpacity] = useState(0.13);
-  const [phase, setPhase] = useState<'idle' | 'processing' | 'result' | 'error'>('idle');
+  const [phase, setPhase] = useState<ToolState>('idle');
   const [progress, setProgress] = useState(0);
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
-  const [outB64, setOutB64] = useState('');
+  const [outUri, setOutUri] = useState<string | null>(null);
   const [outName, setOutName] = useState('');
 
   const [showPasswordModal, setShowPasswordModal] = useState(false);
@@ -53,9 +55,10 @@ export default function EnhanceContrastScreen() {
     setFile({ name, uri });
     setPhase('idle');
     try {
-      const bytes = await FileSystem.readAsStringAsync(uri, { encoding: FileSystem.EncodingType.Base64 });
+      const bytes = await readFileAsUint8Array(uri);
+      const b64 = await convertUint8ArrayToBase64(bytes);
       const password = getPassword(name);
-      await countPages(bytes, password);
+      await countPages(b64, password);
     } catch (e: any) {
       const emsg = (e?.message || '').toLowerCase();
       if (emsg.includes('password') || emsg.includes('encrypt')) {
@@ -79,8 +82,9 @@ export default function EnhanceContrastScreen() {
     const name = pendingName.current;
     if (!uri || !name) return;
     try {
-      const bytes = await FileSystem.readAsStringAsync(uri, { encoding: FileSystem.EncodingType.Base64 });
-      await countPages(bytes, pwd);
+      const bytes = await readFileAsUint8Array(uri);
+      const b64 = await convertUint8ArrayToBase64(bytes);
+      await countPages(b64, pwd);
       setPassword(name, pwd);
       setShowPasswordModal(false);
       setPasswordError('');
@@ -96,7 +100,7 @@ export default function EnhanceContrastScreen() {
     setPhase('processing'); setProgress(5); setStatus('PDF লোড হচ্ছে...');
     try {
       await new Promise(r => setTimeout(r, 0));
-      const bytes = await FileSystem.readAsStringAsync(file.uri, { encoding: FileSystem.EncodingType.Base64 });
+      const bytes = await readFileAsUint8Array(file.uri);
       const password = getPassword(file.name);
       const doc = await PDFDocument.load(bytes, (password ? { password } : {}) as any);
       const pages = doc.getPages();
@@ -106,32 +110,44 @@ export default function EnhanceContrastScreen() {
         pages[i].drawRectangle({ x: 0, y: 0, width, height, color: rgb(0, 0, 0), opacity });
         setProgress(10 + Math.round(((i + 1) / total) * 80));
         setStatus(`পেজ ${i + 1}/${total} প্রসেস হচ্ছে`);
-        await new Promise(r => setTimeout(r, 0));
+        if (i % 5 === 0) await new Promise(r => setTimeout(r, 0));
       }
       setStatus('সেভ হচ্ছে...'); await new Promise(r => setTimeout(r, 0));
-      const out = await doc.saveAsBase64();
+      const outBytes = await doc.save();
       const name = `enhanced_${file.name}`;
-      setOutB64(out); setOutName(name); setProgress(100); setPhase('result');
-    } catch (e: any) { setError(e.message || 'Enhance করতে সমস্যা হয়েছে'); setPhase('error'); }
+      const uri = await saveFile(outBytes, name);
+      setOutUri(uri); setOutName(name); setProgress(100); setPhase('result');
+    } catch (e: any) { 
+        console.warn(e);
+        setError(e.message || 'Enhance করতে সমস্যা হয়েছে'); 
+        setPhase('error'); 
+    }
   };
 
   const handleEditMore = async () => {
-    try {
-      const path = await saveToCache(outB64, outName);
-      setContinueFile({ name: outName, uri: path });
+    if (outUri) {
+      setContinueFile({ name: outName, uri: outUri });
       router.push('/');
-    } catch (e: any) { Alert.alert('ত্রুটি', e.message); }
+    }
   };
 
-  const startOver = () => { setFile(null); setPhase('idle'); setProgress(0); setStatus(''); setError(''); };
+  const onShare = async () => {
+    if (outUri) {
+      await Sharing.shareAsync(outUri, { mimeType: 'application/pdf' });
+    }
+  };
+
+  const startOver = () => { setFile(null); setPhase('idle'); setProgress(0); setStatus(''); setError(''); setOutUri(null); };
 
   const currentTip = TIPS.find(t => opacity >= t.range[0] && opacity < t.range[1]) || TIPS[TIPS.length - 1];
   const pctDisplay = Math.round(100 + (opacity / 0.35) * 80);
   const activePreset = PRESETS.find(p => Math.abs(p.value - opacity) < 0.01);
   const contrastBarFill = Math.min(1, opacity / 0.35);
 
+  const s = styles(colors);
+
   return (
-    <ScrollView style={S.container} contentContainerStyle={S.content}>
+    <ScrollView style={ts.container} contentContainerStyle={ts.content}>
       <PasswordModal
         visible={showPasswordModal}
         fileName={pendingName.current || file?.name || ''}
@@ -146,7 +162,7 @@ export default function EnhanceContrastScreen() {
           title="Enhance সম্পন্ন!"
           outputFileName={outName}
           onFileNameChange={setOutName}
-          onShare={() => saveAndShare(outB64, outName).catch(e => Alert.alert('ত্রুটি', e.message))}
+          onShare={onShare}
           onStartOver={startOver}
           onEditMore={handleEditMore}
           accentColor={COLOR}
@@ -155,26 +171,26 @@ export default function EnhanceContrastScreen() {
       {phase === 'error' && <ErrorView message={error} onRetry={process} onStartOver={startOver} />}
       {phase === 'idle' && (
         <>
-          <Text style={S.desc}>PDF এর কন্ট্রাস্ট বাড়িয়ে পাঠযোগ্যতা উন্নত করুন — ঝাপসা স্ক্যান স্পষ্ট হবে</Text>
+          <Text style={ts.desc}>PDF এর কন্ট্রাস্ট বাড়িয়ে পাঠযোগ্যতা উন্নত করুন — ঝাপসা স্ক্যান স্পষ্ট হবে</Text>
           <FilePicker onPick={pickFile} color={COLOR} fileName={file?.name} />
           {file && (
             <>
               <SectionCard>
-                <Text style={S.label}>Preset বেছে নিন</Text>
+                <Text style={s.label}>Preset বেছে নিন</Text>
                 <View style={{ gap: 6 }}>
                   {PRESETS.map(p => (
                     <TouchableOpacity key={p.label} onPress={() => setOpacity(p.value)}
                       style={{ flexDirection: 'row', alignItems: 'center', padding: 10, borderRadius: 10,
-                        borderWidth: 1.5, borderColor: activePreset?.pct === p.pct ? COLOR : '#E2E8F0',
-                        backgroundColor: activePreset?.pct === p.pct ? '#F5F3FF' : '#F8FAFC' }}
+                        borderWidth: 1.5, borderColor: activePreset?.pct === p.pct ? COLOR : colors.cardBorder,
+                        backgroundColor: activePreset?.pct === p.pct ? COLOR + '14' : colors.bg }}
                       activeOpacity={0.7}>
                       <View style={{ flex: 1 }}>
-                        <Text style={{ fontSize: 13, fontWeight: '700', color: activePreset?.pct === p.pct ? COLOR : '#334155' }}>
+                        <Text style={{ fontSize: 13, fontWeight: '700', color: activePreset?.pct === p.pct ? COLOR : colors.text }}>
                           {p.label}
                         </Text>
                       </View>
-                      <View style={{ backgroundColor: activePreset?.pct === p.pct ? COLOR + '20' : '#E2E8F0', borderRadius: 6, paddingHorizontal: 8, paddingVertical: 3 }}>
-                        <Text style={{ fontSize: 12, fontWeight: '700', color: activePreset?.pct === p.pct ? COLOR : '#64748B' }}>
+                      <View style={{ backgroundColor: activePreset?.pct === p.pct ? COLOR + '20' : colors.cardBorder, borderRadius: 6, paddingHorizontal: 8, paddingVertical: 3 }}>
+                        <Text style={{ fontSize: 12, fontWeight: '700', color: activePreset?.pct === p.pct ? COLOR : colors.textSub }}>
                           {p.pct}%
                         </Text>
                       </View>
@@ -185,35 +201,35 @@ export default function EnhanceContrastScreen() {
               </SectionCard>
 
               <SectionCard>
-                <Text style={S.label}>কাস্টম কন্ট্রাস্ট — {pctDisplay}%</Text>
+                <Text style={s.label}>কাস্টম কন্ট্রাস্ট — {pctDisplay}%</Text>
                 <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 4 }}>
-                  <Text style={{ color: '#94A3B8', fontSize: 12 }}>100% (মূল)</Text>
+                  <Text style={{ color: colors.textMuted, fontSize: 12 }}>100% (মূল)</Text>
                   <Text style={{ color: COLOR, fontWeight: '700', fontSize: 14 }}>{pctDisplay}%</Text>
-                  <Text style={{ color: '#94A3B8', fontSize: 12 }}>~180%</Text>
+                  <Text style={{ color: colors.textMuted, fontSize: 12 }}>~180%</Text>
                 </View>
                 <Slider minimumValue={0.02} maximumValue={0.35} step={0.01} value={opacity} onValueChange={setOpacity}
-                  minimumTrackTintColor={COLOR} maximumTrackTintColor="#E2E8F0" thumbTintColor={COLOR} />
+                  minimumTrackTintColor={COLOR} maximumTrackTintColor={colors.cardBorder} thumbTintColor={COLOR} />
 
-                <View style={{ marginTop: 10, backgroundColor: '#F5F3FF', borderRadius: 8, padding: 10 }}>
+                <View style={{ marginTop: 10, backgroundColor: COLOR + '14', borderRadius: 8, padding: 10 }}>
                   <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center', marginBottom: 6 }}>
-                    <Text style={{ fontSize: 12, fontWeight: '600', color: '#6D28D9' }}>📊 কন্ট্রাস্ট ভিজ্যুয়াল:</Text>
+                    <Text style={{ fontSize: 12, fontWeight: '600', color: COLOR }}>📊 কন্ট্রাস্ট ভিজ্যুয়াল:</Text>
                   </View>
                   <View style={{ flexDirection: 'row', gap: 6, alignItems: 'flex-end' }}>
                     {[0.2, 0.4, 0.6, 0.8, 1.0].map((lvl, idx) => (
                       <View key={idx} style={{
                         flex: 1, height: 20 + idx * 8, borderRadius: 4,
                         backgroundColor: contrastBarFill >= lvl
-                          ? `rgba(109,40,217,${0.3 + idx * 0.15})`
-                          : '#E2E8F0',
+                          ? `rgba(124,58,237,${0.3 + idx * 0.15})`
+                          : colors.cardBorder,
                       }} />
                     ))}
                   </View>
-                  <Text style={{ color: '#6D28D9', fontSize: 11, marginTop: 8 }}>💡 {currentTip.text}</Text>
+                  <Text style={{ color: COLOR, fontSize: 11, marginTop: 8 }}>💡 {currentTip.text}</Text>
                 </View>
               </SectionCard>
 
-              <TouchableOpacity style={[S.actionBtn, { backgroundColor: COLOR }]} onPress={process}>
-                <Text style={S.actionBtnText}>Enhance ও Save করুন ({pctDisplay}%)</Text>
+              <TouchableOpacity style={[ts.actionBtn, { backgroundColor: COLOR }]} onPress={process}>
+                <Text style={ts.actionBtnText}>Enhance ও Save করুন ({pctDisplay}%)</Text>
               </TouchableOpacity>
             </>
           )}
@@ -222,3 +238,18 @@ export default function EnhanceContrastScreen() {
     </ScrollView>
   );
 }
+
+// Helper to convert Uint8Array to B64 for countPages (required by webview)
+async function convertUint8ArrayToBase64(uint8: Uint8Array): Promise<string> {
+    const CHUNK_SIZE = 0x8000;
+    let b64 = "";
+    for (let i = 0; i < uint8.length; i += CHUNK_SIZE) {
+        b64 += String.fromCharCode.apply(null, uint8.subarray(i, i + CHUNK_SIZE) as any);
+    }
+    return btoa(b64);
+}
+
+const styles = (colors: any) => StyleSheet.create({
+    label: { fontSize: 13, fontWeight: '700', color: colors.text, marginBottom: 10 },
+});
+

@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { View, Text, StyleSheet, ActivityIndicator, TouchableOpacity } from 'react-native';
 import { useTheme } from '@/context/ThemeContext';
 
-interface PdfThumbnailProps {
+interface PagePlaceholderProps {
   pdfBase64?: string;
   pageNum?: number;
   width?: number;
@@ -14,7 +14,7 @@ interface PdfThumbnailProps {
   showPageNum?: boolean;
 }
 
-export default function PdfThumbnail({
+export default function PagePlaceholder({
   pdfBase64,
   pageNum = 1,
   width = 80,
@@ -24,7 +24,7 @@ export default function PdfThumbnail({
   accentColor = '#2563EB',
   label,
   showPageNum = true,
-}: PdfThumbnailProps) {
+}: PagePlaceholderProps) {
   const { colors } = useTheme();
 
   const content = (

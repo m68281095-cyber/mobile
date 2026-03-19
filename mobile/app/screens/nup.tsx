@@ -4,10 +4,11 @@ import {
   View, Text, TouchableOpacity, ScrollView, Alert, TextInput, StyleSheet,
 } from 'react-native';
 import * as DocumentPicker from 'expo-document-picker';
-import * as FileSystem from 'expo-file-system/legacy';
+import * as FileSystem from 'expo-file-system';
+import * as Sharing from 'expo-sharing';
 import { PDFDocument, EncryptedPDFError } from 'pdf-lib';
 import {
-  ProgressView, ResultView, ErrorView, FilePicker, SectionCard, saveAndShare, saveToCache, usePreloadedFile,
+  ProgressView, ResultView, ErrorView, FilePicker, SectionCard, useToolStyles, usePreloadedFile, readFileAsUint8Array, saveFile, ToolState,
 } from '@/components/ToolShell';
 import { useTheme } from '@/context/ThemeContext';
 import PasswordModal from '@/components/PasswordModal';
@@ -88,6 +89,7 @@ export default function NUpScreen() {
   const { setContinueFile } = useContinue();
   const { colors } = useTheme();
   const countPages = usePdfjsPageCount();
+  const ts = useToolStyles();
 
   const [file, setFile] = useState<{ name: string; uri: string } | null>(null);
   const [numPages, setNumPages] = useState(0);
@@ -106,11 +108,11 @@ export default function NUpScreen() {
   const [selectedCell, setSelectedCell] = useState<number | null>(null);
   const [manualSeq, setManualSeq] = useState('1, 2, 3, 4');
 
-  const [phase, setPhase] = useState<'idle' | 'processing' | 'result' | 'error'>('idle');
+  const [phase, setPhase] = useState<ToolState>('idle');
   const [progress, setProgress] = useState(0);
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
-  const [outB64, setOutB64] = useState('');
+  const [outUri, setOutUri] = useState<string | null>(null);
   const [outName, setOutName] = useState('');
 
   const resetCellOrder = useCallback((rows: number, cols: number) => {
@@ -168,7 +170,7 @@ export default function NUpScreen() {
     setPhase('idle');
     setNumPages(0);
     try {
-      const bytes = await FileSystem.readAsStringAsync(uri, { encoding: FileSystem.EncodingType.Base64 });
+      const bytes = await readFileAsUint8Array(uri);
       const password = getPassword(name);
       setNumPages(await countPages(bytes, password));
     } catch (e: any) {
@@ -197,7 +199,7 @@ export default function NUpScreen() {
     const name = pendingName.current;
     if (!uri || !name) return;
     try {
-      const bytes = await FileSystem.readAsStringAsync(uri, { encoding: FileSystem.EncodingType.Base64 });
+      const bytes = await readFileAsUint8Array(uri);
       const n = await countPages(bytes, pwd);
       setPassword(name, pwd);
       setNumPages(n);
@@ -211,11 +213,16 @@ export default function NUpScreen() {
   };
 
   const handleEditMore = async () => {
-    try {
-      const path = await saveToCache(outB64, outName);
-      setContinueFile({ name: outName, uri: path });
+    if (outUri) {
+      setContinueFile({ name: outName, uri: outUri });
       router.push('/');
-    } catch (e: any) { Alert.alert('ত্রুটি', e.message); }
+    }
+  };
+
+  const onShare = async () => {
+    if (outUri) {
+      await Sharing.shareAsync(outUri, { mimeType: 'application/pdf' });
+    }
   };
 
   const getGridConfig = (): { cols: number; rows: number } => {
@@ -296,7 +303,7 @@ export default function NUpScreen() {
     setPhase('processing'); setProgress(5); setStatus('PDF লোড হচ্ছে...');
     try {
       await new Promise(r => setTimeout(r, 0));
-      const bytes = await FileSystem.readAsStringAsync(file.uri, { encoding: FileSystem.EncodingType.Base64 });
+      const bytes = await readFileAsUint8Array(file.uri);
       const password = getPassword(file.name);
       const src = await PDFDocument.load(bytes, (password ? { password } : {}) as any);
       const srcPages = src.getPages();
@@ -361,8 +368,8 @@ export default function NUpScreen() {
         }
 
       } else {
-        const sheet = orientation === 'landscape' ? A4_L : A4_P;
-        const PAGE_W = sheet.w; const PAGE_H = sheet.h;
+        const sheetDim = orientation === 'landscape' ? A4_L : A4_P;
+        const PAGE_W = sheetDim.w; const PAGE_H = sheetDim.h;
         const { cols, rows } = getGridConfig();
         const cellW = PAGE_W / cols; const cellH = PAGE_H / rows;
         const perSheet = cols * rows;
@@ -422,13 +429,15 @@ export default function NUpScreen() {
       }
 
       setProgress(90); setStatus('সেভ হচ্ছে...'); await new Promise(r => setTimeout(r, 0));
-      const outBytes = await out.saveAsBase64();
+      const outBytes = await out.save();
       const key = mode === 'custom' ? `custom_${customRows}x${customCols}` : mode;
       const name = `${key}_${file.name}`;
-      setOutB64(outBytes); setOutName(name);
+      const uri = await saveFile(outBytes, name);
+      setOutUri(uri); setOutName(name);
       setProgress(100); setStatus('সম্পন্ন!');
       setPhase('result');
     } catch (e: any) {
+      console.warn(e);
       setError(e.message || 'N-Up তৈরি করতে সমস্যা হয়েছে');
       setPhase('error');
     }
@@ -436,7 +445,7 @@ export default function NUpScreen() {
 
   const startOver = () => {
     setFile(null); setNumPages(0); setPhase('idle');
-    setProgress(0); setStatus(''); setError('');
+    setProgress(0); setStatus(''); setError(''); setOutUri(null);
   };
 
   const s = styles(colors);
@@ -459,7 +468,7 @@ export default function NUpScreen() {
           subtitle={`${getModeLabel()} লেআউটে তৈরি হয়েছে`}
           outputFileName={outName}
           onFileNameChange={setOutName}
-          onShare={() => saveAndShare(outB64, outName).catch(e => Alert.alert('ত্রুটি', e.message))}
+          onShare={onShare}
           onStartOver={startOver}
           onEditMore={handleEditMore}
           accentColor={COLOR}
@@ -497,7 +506,7 @@ export default function NUpScreen() {
                     paddingVertical: 8, paddingHorizontal: 14, borderRadius: 20,
                     borderWidth: 1.5,
                     borderColor: mode === m.id ? COLOR : colors.cardBorder,
-                    backgroundColor: mode === m.id ? COLOR + '14' : colors.chip,
+                    backgroundColor: mode === m.id ? mode === m.id ? COLOR + '20' : colors.bg : colors.bg,
                   }}
                 >
                   <Text style={{ fontSize: 13, fontWeight: '700', color: mode === m.id ? COLOR : colors.textSub }}>
@@ -548,17 +557,17 @@ export default function NUpScreen() {
               <SectionCard>
                 <Text style={s.label}>4-Up লেআউট</Text>
                 {[
-                  { key: '2x2' as FourUpLayout, label: '2×2 Grid', desc: '২ সারি × ২ কলাম — সবচেয়ে সাধারণ', icon: '⬛⬛\n⬛⬛' },
-                  { key: '4_horizontal' as FourUpLayout, label: '4 Horizontal', desc: '৪টি পেজ একই সারিতে পাশাপাশি', icon: '⬛⬛⬛⬛' },
-                  { key: '4_vertical' as FourUpLayout, label: '4 Vertical', desc: '৪টি পেজ একই কলামে উপর-নিচে', icon: '⬛\n⬛\n⬛\n⬛' },
-                ].map(l => (
+                  { key: '2x2', label: '2×2 Grid', desc: '২ সারি × ২ কলাম — সবচেয়ে সাধারণ', icon: '⬛⬛\n⬛⬛' },
+                  { key: '4_horizontal', label: '4 Horizontal', desc: '৪টি পেজ একই সারিতে পাশাপাশি', icon: '⬛⬛⬛⬛' },
+                  { key: '4_vertical', label: '4 Vertical', desc: '৪টি পেজ একই কলামে উপর-নিচে', icon: '⬛\n⬛\n⬛\n⬛' },
+                ].map((l: any) => (
                   <TouchableOpacity
                     key={l.key}
                     onPress={() => setFourUpLayout(l.key)}
                     style={{
                       flexDirection: 'row', alignItems: 'center', padding: 12, borderRadius: 10,
                       borderWidth: 1.5, borderColor: fourUpLayout === l.key ? COLOR : colors.cardBorder,
-                      backgroundColor: fourUpLayout === l.key ? COLOR + '14' : colors.chip, marginBottom: 8,
+                      backgroundColor: fourUpLayout === l.key ? COLOR + '14' : colors.bg, marginBottom: 8,
                     }}
                     activeOpacity={0.7}
                   >
@@ -610,7 +619,6 @@ export default function NUpScreen() {
               <View style={{ marginTop: 10, gap: 6 }}>
                 {numPages > 0 && [0, 1].map(i => {
                   const padded = Math.ceil(numPages / 4) * 4;
-                  const totalSheets = padded / 4;
                   if (i === 0) return (
                     <View key={i} style={{ flexDirection: 'row', borderRadius: 8, overflow: 'hidden', borderWidth: 1, borderColor: colors.cardBorder }}>
                       <View style={{ flex: 1, backgroundColor: COLOR + '14', padding: 10, alignItems: 'center' }}>
@@ -716,7 +724,7 @@ export default function NUpScreen() {
                         paddingVertical: 5, paddingHorizontal: 10, borderRadius: 6,
                         borderWidth: 1,
                         borderColor: customRows === r && customCols === c ? COLOR : colors.cardBorder,
-                        backgroundColor: customRows === r && customCols === c ? COLOR + '14' : colors.chip,
+                        backgroundColor: customRows === r && customCols === c ? COLOR + '14' : colors.bg,
                       }}
                     >
                       <Text style={{ fontSize: 12, fontWeight: '600', color: customRows === r && customCols === c ? COLOR : colors.textSub }}>{r}×{c}</Text>
@@ -837,12 +845,14 @@ export default function NUpScreen() {
                         flexWrap: 'wrap',
                         flexDirection: 'row',
                       }}>
-                        {chunk.pages.map((pg, pIdx) => (
+                        {chunk.pages.map((pg, pIdx) => {
+                          const conf = getGridConfig();
+                          return (
                           <View
                             key={pIdx}
                             style={{
-                              width: `${100 / (mode === 'booklet' ? 2 : mode === '4-up-booklet' ? 2 : getGridConfig().cols)}%`,
-                              height: `${100 / (mode === 'booklet' ? 1 : mode === '4-up-booklet' ? 2 : getGridConfig().rows)}%`,
+                              width: `${100 / (mode === 'booklet' ? 2 : mode === '4-up-booklet' ? 2 : conf.cols)}%`,
+                              height: `${100 / (mode === 'booklet' ? 1 : mode === '4-up-booklet' ? 2 : conf.rows)}%`,
                               alignItems: 'center',
                               justifyContent: 'center',
                               backgroundColor: pg === 0 ? 'transparent' : COLOR + '18',
@@ -856,7 +866,7 @@ export default function NUpScreen() {
                               {pg === 0 ? '—' : pg > numPages ? 'B' : pg}
                             </Text>
                           </View>
-                        ))}
+                        )})}
                       </View>
                       <Text style={{ fontSize: 9, color: colors.textMuted, marginTop: 4, textAlign: 'center', maxWidth: 72 }}>
                         {chunk.label}
@@ -892,7 +902,7 @@ const styles = (colors: any) => StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.bg },
   content: { padding: 16, paddingBottom: 40 },
   desc: { fontSize: 14, color: colors.textSub, marginBottom: 16, lineHeight: 20 },
-  label: { fontSize: 13, fontWeight: '700', color: colors.label, marginBottom: 10 },
+  label: { fontSize: 13, fontWeight: '700', color: colors.text, marginBottom: 10 },
   input: {
     borderWidth: 1.5, borderColor: colors.inputBorder, borderRadius: 8,
     padding: 10, fontSize: 14, color: colors.text, backgroundColor: colors.input,
@@ -904,3 +914,4 @@ const styles = (colors: any) => StyleSheet.create({
   counterBtn: { width: 32, height: 32, borderRadius: 8, backgroundColor: colors.cardBorder, alignItems: 'center', justifyContent: 'center' },
   counterBtnText: { fontSize: 18, color: colors.text },
 });
+

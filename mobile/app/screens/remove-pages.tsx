@@ -2,13 +2,14 @@ import { router } from 'expo-router';
 import React, { useState, useRef } from 'react';
 import { View, Text, TouchableOpacity, ScrollView, Alert, TextInput, StyleSheet } from 'react-native';
 import * as DocumentPicker from 'expo-document-picker';
-import * as FileSystem from 'expo-file-system/legacy';
+import * as Sharing from 'expo-sharing';
 import { PDFDocument, EncryptedPDFError } from 'pdf-lib';
 import {
-  ProgressView, ResultView, ErrorView, FilePicker, SectionCard, ChipButton, saveAndShare, saveToCache, useToolStyles, usePreloadedFile,
+  ProgressView, ResultView, ErrorView, FilePicker, SectionCard, ChipButton,
+  useToolStyles, usePreloadedFile, readFileAsUint8Array, saveFile, ToolState,
 } from '@/components/ToolShell';
 import { useTheme } from '@/context/ThemeContext';
-import PdfThumbnail from '@/components/PdfThumbnail';
+import PagePlaceholder from '@/components/PagePlaceholder';
 import PasswordModal from '@/components/PasswordModal';
 import { usePassword } from '@/context/PasswordContext';
 import { useContinue } from '@/context/ContinueContext';
@@ -44,15 +45,14 @@ export default function RemovePagesScreen() {
   const countPages = usePdfjsPageCount();
 
   const [file, setFile] = useState<{ name: string; uri: string } | null>(null);
-  const [pdfB64, setPdfB64] = useState<string | null>(null);
   const [pageCount, setPageCount] = useState(0);
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [mode, setMode] = useState<'remove' | 'extract'>('remove');
-  const [phase, setPhase] = useState<'idle' | 'processing' | 'result' | 'error'>('idle');
+  const [phase, setPhase] = useState<ToolState>('idle');
   const [progress, setProgress] = useState(0);
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
-  const [outB64, setOutB64] = useState('');
+  const [outUri, setOutUri] = useState<string | null>(null);
   const [outName, setOutName] = useState('');
   const [rangeText, setRangeText] = useState('');
   const [selectMode, setSelectMode] = useState<'visual' | 'range'>('visual');
@@ -67,10 +67,9 @@ export default function RemovePagesScreen() {
   const loadFile = async (uri: string, name: string) => {
     setFile({ name, uri });
     try {
-      const bytes = await FileSystem.readAsStringAsync(uri, { encoding: FileSystem.EncodingType.Base64 });
+      const bytes = await readFileAsUint8Array(uri);
       const password = getPassword(name);
       const n = await countPages(bytes, password);
-      setPdfB64(bytes);
       setPageCount(n); setSelected(new Set()); setRangeText(''); setPhase('idle');
     } catch (e: any) {
       const emsg = (e?.message || '').toLowerCase();
@@ -99,10 +98,9 @@ export default function RemovePagesScreen() {
     const name = pendingName.current;
     if (!uri || !name) return;
     try {
-      const bytes = await FileSystem.readAsStringAsync(uri, { encoding: FileSystem.EncodingType.Base64 });
+      const bytes = await readFileAsUint8Array(uri);
       const n = await countPages(bytes, pwd);
       setPassword(name, pwd);
-      setPdfB64(bytes);
       setFile({ name, uri });
       setPageCount(n); setSelected(new Set()); setRangeText(''); setPhase('idle');
       setShowPasswordModal(false);
@@ -115,15 +113,20 @@ export default function RemovePagesScreen() {
   };
 
   const handleEditMore = async () => {
-    try {
-      const path = await saveToCache(outB64, outName);
-      setContinueFile({ name: outName, uri: path });
+    if (outUri) {
+      setContinueFile({ name: outName, uri: outUri });
       router.push('/');
-    } catch (e: any) { Alert.alert('ত্রুটি', e.message); }
+    }
+  };
+
+  const onShare = async () => {
+    if (outUri) {
+      await Sharing.shareAsync(outUri, { mimeType: 'application/pdf' });
+    }
   };
 
   const toggle = (i: number) => {
-    setSelected(prev => { const n = new Set(prev); n.has(i) ? n.delete(i) : n.add(i); return n; });
+    setSelected((prev: Set<number>) => { const n = new Set(prev); n.has(i) ? n.delete(i) : n.add(i); return n; });
     setLastTapped(i);
   };
 
@@ -131,7 +134,7 @@ export default function RemovePagesScreen() {
     if (lastTapped === null) { toggle(i); return; }
     const from = Math.min(lastTapped, i);
     const to = Math.max(lastTapped, i);
-    setSelected(prev => {
+    setSelected((prev: Set<number>) => {
       const n = new Set(prev);
       for (let j = from; j <= to; j++) n.add(j);
       return n;
@@ -152,33 +155,44 @@ export default function RemovePagesScreen() {
     setPhase('processing'); setProgress(5); setStatus('PDF লোড হচ্ছে...');
     try {
       await new Promise(r => setTimeout(r, 0));
-      const bytes = await FileSystem.readAsStringAsync(file.uri, { encoding: FileSystem.EncodingType.Base64 });
+      const bytes = await readFileAsUint8Array(file.uri);
       const password = getPassword(file.name);
       const src = await PDFDocument.load(bytes, (password ? { password } : {}) as any);
       const out = await PDFDocument.create();
       const keepPages = mode === 'remove'
         ? Array.from({ length: pageCount }, (_, i) => i).filter(i => !selected.has(i))
-        : Array.from(selected).sort((a, b) => a - b);
+        : Array.from<number>(selected).sort((a: number, b: number) => a - b);
+      
+      if (keepPages.length === 0) {
+        throw new Error('কমপক্ষে একটি পেজ থাকতে হবে');
+      }
+
       setProgress(25); setStatus(`${keepPages.length} পেজ কপি হচ্ছে...`);
       await new Promise(r => setTimeout(r, 0));
       const copied = await out.copyPages(src, keepPages);
       copied.forEach((p: any) => out.addPage(p));
       setProgress(85); setStatus('সেভ হচ্ছে...'); await new Promise(r => setTimeout(r, 0));
-      const outBytes = await out.saveAsBase64();
+      
+      const outBytes = await out.save();
       const prefix = mode === 'remove' ? 'removed_' : 'extracted_';
-      setOutB64(outBytes); setOutName(`${prefix}${file.name}`);
+      const name = `${prefix}${file.name}`;
+      const uri = await saveFile(outBytes, name);
+      
+      setOutUri(uri); setOutName(name);
       setProgress(100); setStatus('সম্পন্ন!');
       setPhase('result');
     } catch (e: any) {
+      console.warn(e);
       setError(e.message || 'পেজ প্রসেস করতে সমস্যা হয়েছে');
       setPhase('error');
     }
   };
 
   const startOver = () => {
-    setFile(null); setPdfB64(null); setSelected(new Set()); setPageCount(0);
-    setPhase('idle'); setProgress(0); setStatus(''); setError(''); setRangeText(''); setLastTapped(null);
+    setFile(null); setSelected(new Set()); setPageCount(0);
+    setPhase('idle'); setProgress(0); setStatus(''); setError(''); setRangeText(''); setLastTapped(null); setOutUri(null);
   };
+
   const resultTitle = mode === 'remove' ? `${selected.size} পেজ বাদ দেওয়া সম্পন্ন!` : `${selected.size} পেজ এক্সট্র্যাক্ট সম্পন্ন!`;
 
   return (
@@ -193,7 +207,7 @@ export default function RemovePagesScreen() {
       {phase === 'processing' && <ProgressView progress={progress} statusText={status} label="পেজ প্রসেস হচ্ছে..." accentColor={COLOR} />}
       {phase === 'result' && (
         <ResultView title={resultTitle} outputFileName={outName} onFileNameChange={setOutName}
-          onShare={() => saveAndShare(outB64, outName).catch(e => Alert.alert('ত্রুটি', e.message))}
+          onShare={onShare}
           onStartOver={startOver} onEditMore={handleEditMore} accentColor={COLOR} />
       )}
       {phase === 'error' && <ErrorView message={error} onRetry={process} onStartOver={startOver} />}
@@ -258,11 +272,11 @@ export default function RemovePagesScreen() {
                     </View>
                     {selected.size > 0 && (
                       <Text style={{ fontSize: 11, color: colors.textSub, marginTop: 6 }}>
-                        বাছাই: পেজ {Array.from(selected).sort((a,b)=>a-b).map(i=>i+1).join(', ')}
+                        বাছাই: পেজ {Array.from<number>(selected).sort((a: number, b: number)=>a-b).map((i: number)=>i+1).join(', ')}
                       </Text>
                     )}
                   </View>
-                ) : pdfB64 ? (
+                ) : (
                   <>
                     <Text style={{ fontSize: 11, color: colors.textMuted, marginBottom: 10 }}>
                       ট্যাপ করে বাছুন • দীর্ঘক্ষণ ধরলে রেঞ্জ সিলেক্ট হবে
@@ -270,8 +284,7 @@ export default function RemovePagesScreen() {
                     <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10, justifyContent: 'flex-start' }}>
                       {Array.from({ length: pageCount }, (_, i) => (
                         <View key={i} style={{ position: 'relative' }}>
-                          <PdfThumbnail
-                            pdfBase64={pdfB64}
+                          <PagePlaceholder
                             pageNum={i + 1}
                             width={96}
                             height={126}
@@ -292,25 +305,6 @@ export default function RemovePagesScreen() {
                             activeOpacity={0.1}
                           />
                         </View>
-                      ))}
-                    </View>
-                  </>
-                ) : (
-                  <>
-                    <Text style={{ fontSize: 11, color: colors.textMuted, marginBottom: 8 }}>
-                      দীর্ঘক্ষণ চাপলে রেঞ্জ সিলেক্ট হবে
-                    </Text>
-                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-                      {Array.from({ length: pageCount }, (_, i) => (
-                        <TouchableOpacity
-                          key={i}
-                          onPress={() => toggle(i)}
-                          onLongPress={() => longPressSelect(i)}
-                          style={[rmStyles.pageBtn, { borderColor: selected.has(i) ? COLOR : colors.cardBorder, backgroundColor: selected.has(i) ? COLOR : colors.card }]}
-                          activeOpacity={0.7}
-                        >
-                          <Text style={{ fontSize: 13, fontWeight: '800', color: selected.has(i) ? '#fff' : colors.textSub }}>{i + 1}</Text>
-                        </TouchableOpacity>
                       ))}
                     </View>
                   </>
@@ -338,3 +332,4 @@ const rmStyles = StyleSheet.create({
   rangeInput: { borderWidth: 1.5, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 10, fontSize: 14 },
   pageBtn: { width: 52, height: 52, borderRadius: 10, borderWidth: 2, alignItems: 'center', justifyContent: 'center' },
 });
+
