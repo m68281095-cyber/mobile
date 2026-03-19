@@ -9,7 +9,7 @@ import {
   ProgressView, ResultView, ErrorView, FilePicker, SectionCard, useToolStyles, ToolState, saveFile, usePreloadedFile,
 } from '@/components/ToolShell';
 import * as Sharing from 'expo-sharing';
-import * as FileSystem from 'expo-file-system';
+import * as FileSystem from 'expo-file-system/legacy';
 import JSZip from 'jszip';
 import PasswordModal from '@/components/PasswordModal';
 import { usePassword } from '@/context/PasswordContext';

@@ -28,6 +28,7 @@ export interface ColorTokens {
   shadow: string;
   sectionHeader: string;
   chip: string;
+  bgAlt: string;
 }
 
 const LIGHT: ColorTokens = {
@@ -45,6 +46,7 @@ const LIGHT: ColorTokens = {
   logText: '#334155',
   accent: '#2563EB',
   chip: '#F1F5F9',
+  bgAlt: '#EFF6FF',
   sectionHeader: '#0F172A',
   danger: '#EF4444',
   dangerBg: '#FEF2F2',
@@ -71,6 +73,7 @@ const DARK: ColorTokens = {
   logText: '#94A3B8',
   accent: '#3B82F6',
   chip: '#1E293B',
+  bgAlt: '#1E3A5F',
   sectionHeader: '#0F172A',
   danger: '#F87171',
   dangerBg: '#450A0A',

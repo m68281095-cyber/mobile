@@ -1,10 +1,10 @@
 import React, { useState } from 'react';
 import { View, Text, TouchableOpacity, ScrollView, Image, Alert, Modal, Dimensions, StyleSheet } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
-import * as FileSystem from 'expo-file-system';
+import * as FileSystem from 'expo-file-system/legacy';
 import { PDFDocument, degrees } from 'pdf-lib';
 import {
-  ProgressView, ResultView, ErrorView, SectionCard, ChipButton, saveFile, useToolStyles, saveFile, ToolState,
+  ProgressView, ResultView, ErrorView, SectionCard, ChipButton, saveFile, useToolStyles, ToolState,
 } from '@/components/ToolShell';
 import { useTheme } from '@/context/ThemeContext';
 import { useContinue } from '@/context/ContinueContext';

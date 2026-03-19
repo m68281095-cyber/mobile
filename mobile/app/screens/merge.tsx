@@ -3,7 +3,7 @@ import React, { useRef, useState } from 'react';
 import { View, Text, TouchableOpacity, ScrollView, Switch, Alert } from 'react-native';
 import { GestureDetector, Gesture } from 'react-native-gesture-handler';
 import * as DocumentPicker from 'expo-document-picker';
-import * as FileSystem from 'expo-file-system';
+import * as FileSystem from 'expo-file-system/legacy';
 import { PDFDocument, BlendMode, rgb, EncryptedPDFError } from 'pdf-lib';
 import {
   ProgressView, ResultView, ErrorView, SectionCard, saveFile, usePreloadedFile, fromUint8Array, readFileAsUint8Array, useToolStyles,

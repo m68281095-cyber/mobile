@@ -16,6 +16,10 @@ jobs:
   build:
     name: Build Android APK
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: mobile
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -31,13 +35,14 @@ jobs:
           version: 10
 
       - name: Install dependencies
+        working-directory: .
         run: pnpm install --no-frozen-lockfile
 
-      - name: Setup Expo EAS
+      - name: Setup Expo and EAS CLI
         uses: expo/expo-github-action@v8
         with:
           eas-version: latest
           token: ${{ secrets.EXPO_TOKEN }}
 
       - name: Build Android APK via EAS
-        run: cd mobile && eas build --platform android --profile ${{ github.event.inputs.profile }} --non-interactive
+        run: eas build --platform android --profile ${{ github.event.inputs.profile }} --non-interactive

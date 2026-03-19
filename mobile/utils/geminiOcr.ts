@@ -1,4 +1,4 @@
-import * as FileSystem from 'expo-file-system';
+import * as FileSystem from 'expo-file-system/legacy';
 import { getPdfjsLocalPath } from './pdfjs-cache';
 
 export type Language = 'bengali' | 'english' | 'arabic' | 'mixed';

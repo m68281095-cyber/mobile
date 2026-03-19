@@ -1,6 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { Platform, View } from 'react-native';
-import * as FileSystem from 'expo-file-system';
+import * as FileSystem from 'expo-file-system/legacy';
 import { getPdfjsLocalPath, isPdfjsCached } from '@/utils/pdfjs-cache';
 import { fromUint8Array, toUint8Array } from '@/components/ToolShell';
 
